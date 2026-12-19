@@ -1,0 +1,3967 @@
+// Tenant (school) schema
+// GENERATED from the executed SQL schema (PostgreSQL catalog) - keep in sync with the .sql file.
+// Source database: PostgreSQL 16.16
+
+Project tenant_schema {
+  database_type: 'PostgreSQL'
+  Note: 'Template executed once per school into its own schema (schema-per-school) inside a shared database. No school_id columns: each school has its own tables and login role. No foreign keys to the master database.'
+}
+
+Table accounting_periods {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(50) [not null, unique]
+  start_date date [not null, unique]
+  end_date date [not null]
+  status varchar(10) [not null, default: 'open']
+  closed_by uuid
+  closed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  Note: '''Financial periods (usually months). Posting into closed/locked periods is blocked by trigger.
+
+CHECK constraints:
+- ck_accounting_periods_dates: CHECK ((end_date >= start_date))
+- ck_accounting_periods_status: CHECK (status IN ('open', 'closed', 'locked'))'''
+}
+
+Table accounts {
+  id uuid [pk, default: `gen_random_uuid()`]
+  account_code varchar(20) [not null, unique]
+  account_name varchar(150) [not null]
+  account_type varchar(10) [not null]
+  parent_account_id uuid
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    parent_account_id [name: 'ix_accounts_parent']
+  }
+
+  Note: '''Chart of accounts (self-referencing hierarchy).
+
+CHECK constraints:
+- ck_accounts_not_self: CHECK (((parent_account_id IS NULL) OR (parent_account_id <> id)))
+- ck_accounts_type: CHECK (account_type IN ('asset', 'liability', 'equity', 'income', 'expense'))
+
+Triggers:
+- trg_accounts_updated_at -> set_updated_at()'''
+}
+
+Table admissions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  application_number varchar(30) [not null, unique]
+  session_id uuid
+  student_name varchar(200) [not null]
+  date_of_birth date [not null]
+  gender varchar(10) [not null]
+  guardian_name varchar(150) [not null]
+  guardian_phone varchar(20) [not null]
+  guardian_email varchar(255)
+  requested_class_id uuid [not null]
+  branch_id uuid [not null]
+  application_date date [not null, default: `CURRENT_DATE`]
+  status varchar(20) [not null, default: 'submitted']
+  student_id uuid
+  reviewed_by uuid
+  reviewed_at timestamptz
+  remarks text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    guardian_phone [name: 'ix_admissions_phone']
+    (branch_id, status, application_date) [name: 'ix_admissions_status']
+    student_id [name: 'ix_admissions_student']
+  }
+
+  Note: '''Admission pipeline. student_id is set when the applicant is admitted (Student -> Applications 1:N history).
+
+CHECK constraints:
+- ck_admissions_admitted: CHECK ((((status) <> 'admitted') OR (student_id IS NOT NULL)))
+- ck_admissions_gender: CHECK (gender IN ('male', 'female', 'other'))
+- ck_admissions_status: CHECK (status IN ('submitted', 'under_review', 'test_scheduled', 'approved', 'rejected', 'waitlisted', 'admitted', 'withdrawn'))
+
+Triggers:
+- trg_admissions_updated_at -> set_updated_at()'''
+}
+
+Table announcement_recipients {
+  id uuid [pk, default: `gen_random_uuid()`]
+  announcement_id uuid [not null]
+  user_id uuid [not null]
+  read_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (announcement_id, user_id) [unique, name: 'uq_announcement_recipients']
+    (user_id, read_at) [name: 'ix_announcement_recipients_user']
+  }
+
+  Note: '''Per-user delivery and read receipt of an announcement.'''
+}
+
+Table announcements {
+  id uuid [pk, default: `gen_random_uuid()`]
+  title varchar(200) [not null]
+  message text [not null]
+  announcement_type varchar(20) [not null, default: 'general']
+  target_audience varchar(20) [not null]
+  target_filter jsonb [not null, default: '{}', note: 'NEW. e.g. {"class_ids":[...]} / {"section_ids":[...]} for class/section/custom audiences.']
+  branch_id uuid
+  session_id uuid
+  publish_at timestamptz [not null, default: `now()`]
+  expires_at timestamptz
+  created_by uuid [not null]
+  status varchar(20) [not null, default: 'draft']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (status, publish_at) [name: 'ix_announcements_publish']
+  }
+
+  Note: '''School notices. Recipients are materialised into announcement_recipients at publish time.
+
+CHECK constraints:
+- ck_announcements_audience: CHECK (target_audience IN ('everyone', 'staff', 'teachers', 'parents', 'class', 'section', 'custom'))
+- ck_announcements_dates: CHECK (((expires_at IS NULL) OR (expires_at > publish_at)))
+- ck_announcements_status: CHECK (status IN ('draft', 'scheduled', 'published', 'expired', 'cancelled'))
+- ck_announcements_type: CHECK (announcement_type IN ('general', 'academic', 'event', 'holiday', 'emergency', 'fee', 'exam'))
+
+Triggers:
+- trg_announcements_updated_at -> set_updated_at()'''
+}
+
+Table app_features {
+  id uuid [pk, default: `gen_random_uuid()`]
+  app_type varchar(10) [not null]
+  feature_key varchar(100) [not null]
+  is_enabled boolean [not null, default: true]
+  configuration jsonb [not null, default: '{}']
+  updated_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (app_type, feature_key) [unique, name: 'uq_app_features']
+  }
+
+  Note: '''Feature toggles of the parent and teacher apps (view_results, pay_fees, mark_attendance ...). Views parent_app_settings / teacher_app_settings keep the original names.
+
+CHECK constraints:
+- ck_app_features_app: CHECK (app_type IN ('parent', 'teacher'))
+
+Triggers:
+- trg_app_features_updated_at -> set_updated_at()'''
+}
+
+Table app_settings {
+  id uuid [pk, default: `gen_random_uuid()`]
+  app_type varchar(10) [not null, unique]
+  app_display_name varchar(100) [not null]
+  app_logo text
+  splash_screen_image text
+  welcome_message text
+  primary_color varchar(9)
+  secondary_color varchar(9)
+  support_email varchar(255)
+  support_phone varchar(20)
+  enable_push_notifications boolean [not null, default: true]
+  enable_in_app_messaging boolean [not null, default: true]
+  configuration jsonb [not null, default: '{}']
+  updated_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''Per-application presentation settings (admin/teacher/parent). One row per app_type.
+
+CHECK constraints:
+- ck_app_settings_app: CHECK (app_type IN ('admin', 'teacher', 'parent'))
+
+Triggers:
+- trg_app_settings_updated_at -> set_updated_at()'''
+}
+
+Table appraisals {
+  id uuid [pk, default: `gen_random_uuid()`]
+  employee_id uuid [not null]
+  reviewer_id uuid [not null]
+  review_period varchar(30) [not null]
+  rating numeric(3,1) [not null]
+  comments text
+  review_date date [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (employee_id, review_period, reviewer_id) [unique, name: 'uq_appraisals']
+  }
+
+  Note: '''Periodic appraisals (rating 0-10 scale; UI may map to 1-5).
+
+CHECK constraints:
+- ck_appraisals_rating: CHECK (((rating >= (0)) AND (rating <= (10))))'''
+}
+
+Table asset_assignments {
+  id uuid [pk, default: `gen_random_uuid()`]
+  asset_id uuid [not null]
+  employee_id uuid [not null]
+  assigned_date date [not null]
+  returned_date date
+  assigned_by uuid
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    employee_id [name: 'ix_asset_assignments_employee']
+    asset_id [unique, name: 'uq_asset_assignments_open', note: 'partial index WHERE (returned_date IS NULL)']
+  }
+
+  Note: '''Custody of an asset by an employee over time (one open assignment per asset).
+
+CHECK constraints:
+- ck_asset_assignments_dates: CHECK (((returned_date IS NULL) OR (returned_date >= assigned_date)))'''
+}
+
+Table assets {
+  id uuid [pk, default: `gen_random_uuid()`]
+  asset_code varchar(30) [not null, unique]
+  name varchar(150) [not null]
+  category_id uuid [not null]
+  branch_id uuid [not null]
+  purchase_date date
+  purchase_cost numeric(12,2)
+  status varchar(20) [not null, default: 'in_use']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (branch_id, status) [name: 'ix_assets_branch']
+  }
+
+  Note: '''Fixed assets (computers, projectors, furniture ...).
+
+CHECK constraints:
+- ck_assets_cost: CHECK (((purchase_cost IS NULL) OR (purchase_cost >= (0))))
+- ck_assets_status: CHECK (status IN ('in_use', 'in_store', 'under_repair', 'disposed', 'lost'))
+
+Triggers:
+- trg_assets_updated_at -> set_updated_at()'''
+}
+
+Table assignments {
+  id uuid [pk, default: `gen_random_uuid()`]
+  homework_id uuid [not null]
+  total_marks numeric(6,2) [not null]
+  submission_type varchar(10) [not null, default: 'online']
+  allow_late_submission boolean [not null, default: false]
+  instructions text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    homework_id [name: 'ix_assignments_homework']
+  }
+
+  Note: '''Gradable task(s) attached to homework (1:N allowed for multiple assessment tasks).
+
+CHECK constraints:
+- ck_assignments_marks: CHECK ((total_marks > (0)))
+- ck_assignments_type: CHECK (submission_type IN ('online', 'offline', 'both'))
+
+Triggers:
+- trg_assignments_updated_at -> set_updated_at()'''
+}
+
+Table attendance {
+  id uuid [pk, default: `gen_random_uuid()`]
+  attendance_sheet_id uuid [not null]
+  attendance_date date [not null, note: 'Copied from the session; composite FK (attendance_sheet_id, attendance_date) keeps it identical.']
+  student_id uuid [not null]
+  enrollment_id uuid [not null]
+  status varchar(10) [not null]
+  arrival_time time
+  remarks text
+  marked_by uuid [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (enrollment_id, attendance_date) [unique, name: 'uq_attendance_enrollment_date']
+    (attendance_sheet_id, enrollment_id) [unique, name: 'uq_attendance_session']
+    (student_id, attendance_date) [name: 'ix_attendance_student']
+  }
+
+  Note: '''Daily attendance mark per student. UNIQUE(enrollment_id, attendance_date) prevents duplicates.
+
+CHECK constraints:
+- ck_attendance_status: CHECK (status IN ('present', 'absent', 'late', 'leave', 'half_day'))
+
+Triggers:
+- trg_attendance_updated_at -> set_updated_at()'''
+}
+
+Table attendance_corrections {
+  id uuid [pk, default: `gen_random_uuid()`]
+  attendance_id uuid [not null]
+  requested_by uuid [not null]
+  old_status varchar(10) [not null]
+  requested_status varchar(10) [not null]
+  reason text [not null]
+  approved_by uuid
+  decided_at timestamptz
+  status varchar(20) [not null, default: 'pending']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    attendance_id [name: 'ix_attendance_corrections_attendance']
+    status [name: 'ix_attendance_corrections_pending', note: 'partial index WHERE ((status) = \'pending\')']
+  }
+
+  Note: '''Approval workflow for changing submitted attendance.
+
+CHECK constraints:
+- ck_attendance_corrections_status: CHECK (status IN ('pending', 'approved', 'rejected'))
+- ck_attendance_corrections_values: CHECK ((old_status IN ('present', 'absent', 'late', 'leave', 'half_day') AND requested_status IN ('present', 'absent', 'late', 'leave', 'half_day') AND ((old_status) <> (requested_status))))'''
+}
+
+Table attendance_periods {
+  id uuid [pk, default: `gen_random_uuid()`]
+  class_id uuid [not null]
+  section_id uuid [not null]
+  period_name varchar(50) [not null]
+  sequence smallint [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (section_id, sequence) [unique, name: 'uq_attendance_periods']
+  }
+
+  Note: '''Periods for period-wise attendance (optional mode).
+
+CHECK constraints:
+- ck_attendance_periods_sequence: CHECK ((sequence > 0))'''
+}
+
+Table attendance_sheets {
+  id uuid [pk, default: `gen_random_uuid()`]
+  branch_id uuid [not null]
+  class_id uuid [not null]
+  section_id uuid [not null]
+  session_id uuid [not null]
+  attendance_date date [not null]
+  marked_by uuid [not null]
+  submitted_at timestamptz
+  status varchar(20) [not null, default: 'draft']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (section_id, attendance_date) [unique, name: 'uq_attendance_sheets']
+    (id, attendance_date) [unique, name: 'uq_attendance_sheets_id_date']
+    (attendance_date, branch_id) [name: 'ix_attendance_sheets_date']
+  }
+
+  Note: '''One attendance register per section per day.
+
+CHECK constraints:
+- ck_attendance_sheets_status: CHECK (status IN ('draft', 'submitted', 'locked'))
+- ck_attendance_sheets_submitted: CHECK ((((status) = 'draft') OR (submitted_at IS NOT NULL)))
+
+Triggers:
+- trg_attendance_sheets_updated_at -> set_updated_at()'''
+}
+
+Table audit_logs {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid
+  action varchar(50) [not null]
+  module varchar(50) [not null]
+  entity_type varchar(60) [not null]
+  entity_id uuid
+  old_values jsonb
+  new_values jsonb
+  ip_address inet
+  user_agent text
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    created_at [name: 'ix_audit_logs_created', type: brin]
+    (entity_type, entity_id, created_at) [name: 'ix_audit_logs_entity']
+    (user_id, created_at) [name: 'ix_audit_logs_user']
+  }
+
+  Note: '''Append-only business audit trail inside the school DB (updates/deletes blocked by trigger). user_id NULL = system job.
+
+Triggers:
+- trg_audit_logs_append_only -> prevent_modification()'''
+}
+
+Table book_categories {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(100) [not null, unique]
+  description text
+  created_at timestamptz [not null, default: `now()`]
+
+  Note: '''Library classification.'''
+}
+
+Table book_copies {
+  id uuid [pk, default: `gen_random_uuid()`]
+  book_id uuid [not null]
+  accession_number varchar(30) [not null, unique]
+  branch_id uuid [not null]
+  status varchar(20) [not null, default: 'available']
+  acquired_date date
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (book_id, status) [name: 'ix_book_copies_book']
+  }
+
+  Note: '''Physical copies identified by accession number.
+
+CHECK constraints:
+- ck_book_copies_status: CHECK (status IN ('available', 'issued', 'reserved', 'lost', 'damaged', 'withdrawn'))
+
+Triggers:
+- trg_book_copies_updated_at -> set_updated_at()'''
+}
+
+Table book_loans {
+  id uuid [pk, default: `gen_random_uuid()`]
+  book_copy_id uuid [not null]
+  student_id uuid
+  employee_id uuid
+  issued_by uuid [not null]
+  issue_date date [not null, default: `CURRENT_DATE`]
+  due_date date [not null]
+  status varchar(20) [not null, default: 'issued']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    employee_id [name: 'ix_book_loans_employee', note: 'partial index WHERE (employee_id IS NOT NULL)']
+    student_id [name: 'ix_book_loans_student', note: 'partial index WHERE (student_id IS NOT NULL)']
+    book_copy_id [unique, name: 'uq_book_loans_open_copy', note: 'partial index WHERE status IN (\'issued\', \'overdue\')']
+  }
+
+  Note: '''Loans to exactly one borrower (student XOR employee). One open loan per copy.
+
+CHECK constraints:
+- ck_book_loans_borrower: CHECK ((num_nonnulls(student_id, employee_id) = 1))
+- ck_book_loans_dates: CHECK ((due_date >= issue_date))
+- ck_book_loans_status: CHECK (status IN ('issued', 'returned', 'lost', 'overdue'))'''
+}
+
+Table book_returns {
+  id uuid [pk, default: `gen_random_uuid()`]
+  book_loan_id uuid [not null, unique]
+  returned_by uuid [not null, note: 'Staff user who received the book (interpreted from spec "returned_by").']
+  return_date date [not null, default: `CURRENT_DATE`]
+  condition varchar(20) [not null, default: 'good']
+  fine_amount numeric(12,2) [not null, default: 0]
+  created_at timestamptz [not null, default: `now()`]
+
+  Note: '''Return of a loan (1:0..1).
+
+CHECK constraints:
+- ck_book_returns_condition: CHECK (condition IN ('good', 'fair', 'damaged', 'lost'))
+- ck_book_returns_fine: CHECK ((fine_amount >= (0)))'''
+}
+
+Table books {
+  id uuid [pk, default: `gen_random_uuid()`]
+  isbn varchar(17)
+  title varchar(255) [not null]
+  author varchar(255)
+  publisher varchar(150)
+  category_id uuid
+  edition varchar(30)
+  publication_year smallint
+  language varchar(20)
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    category_id [name: 'ix_books_category']
+    `lower(title::text)` [name: 'ix_books_title']
+    isbn [unique, name: 'uq_books_isbn', note: 'partial index WHERE (isbn IS NOT NULL)']
+  }
+
+  Note: '''Bibliographic titles (a title has many physical copies).
+
+CHECK constraints:
+- ck_books_isbn: CHECK (((isbn IS NULL) OR ((isbn) ~ '^[0-9-]{10,17}X?$')))
+- ck_books_year: CHECK (((publication_year IS NULL) OR ((publication_year >= 1400) AND (publication_year <= 2100))))
+
+Triggers:
+- trg_books_updated_at -> set_updated_at()'''
+}
+
+Table branches {
+  id uuid [pk, default: `gen_random_uuid()`]
+  branch_name varchar(150) [not null]
+  branch_code varchar(20) [not null, unique]
+  address text [not null]
+  city varchar(80) [not null]
+  phone varchar(20)
+  email varchar(255)
+  branch_head_id uuid
+  is_main boolean [not null, default: false]
+  status varchar(20) [not null, default: 'active']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  indexes {
+    is_main [unique, name: 'uq_branches_one_main', note: 'partial index WHERE is_main']
+  }
+
+  Note: '''Campuses of the school (1:N). Single-campus schools have one branch with is_main = true.
+
+CHECK constraints:
+- ck_branches_status: CHECK (status IN ('active', 'inactive', 'closed'))
+
+Triggers:
+- trg_branches_updated_at -> set_updated_at()'''
+}
+
+Table branding {
+  id uuid [pk, default: `gen_random_uuid()`]
+  singleton boolean [not null, unique, default: true]
+  school_name_display varchar(200) [not null]
+  logo_light text
+  logo_dark text
+  favicon text
+  primary_color varchar(9) [not null, default: '#1E40AF']
+  secondary_color varchar(9)
+  accent_color varchar(9)
+  background_color varchar(9)
+  text_color varchar(9)
+  font_family varchar(100)
+  theme_mode varchar(10) [not null, default: 'system']
+  login_background text
+  dashboard_banner text
+  custom_css text [note: 'Must be sanitised by the application before rendering (XSS risk).']
+  updated_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''Look & feel of dashboard and apps. One row per school (1:1 with school).
+
+CHECK constraints:
+- ck_branding_colors: CHECK ((((primary_color) ~ '^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$') AND ((secondary_color IS NULL) OR ((secondary_color) ~ '^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$')) AND ((accent_color IS NULL) OR ((accent_color) ~ '^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$')) AND ((background_color IS NULL) OR ((background_color) ~ '^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$')) AND ((text_color IS NULL) OR ((text_color) ~ '^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$'))))
+- ck_branding_singleton: CHECK (singleton)
+- ck_branding_theme: CHECK (theme_mode IN ('light', 'dark', 'system'))
+
+Triggers:
+- trg_branding_updated_at -> set_updated_at()'''
+}
+
+Table calendar_events {
+  id uuid [pk, default: `gen_random_uuid()`]
+  session_id uuid [not null]
+  branch_id uuid
+  title varchar(200) [not null]
+  event_type varchar(20) [not null]
+  start_date date [not null]
+  end_date date [not null]
+  description text
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (session_id, start_date) [name: 'ix_calendar_events_dates']
+  }
+
+  Note: '''Calendar events of an academic session; branch_id NULL = all branches.
+
+CHECK constraints:
+- ck_calendar_events_dates: CHECK ((end_date >= start_date))
+- ck_calendar_events_type: CHECK (event_type IN ('event', 'exam', 'holiday', 'meeting', 'activity', 'term_start', 'term_end', 'other'))
+
+Triggers:
+- trg_calendar_events_updated_at -> set_updated_at()'''
+}
+
+Table class_subjects {
+  id uuid [pk, default: `gen_random_uuid()`]
+  class_id uuid [not null]
+  subject_id uuid [not null]
+  session_id uuid [not null]
+  is_compulsory boolean [not null, default: true]
+  maximum_marks numeric(6,2) [not null, default: 100]
+  passing_marks numeric(6,2) [not null, default: 33]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (class_id, subject_id, session_id) [unique, name: 'uq_class_subjects']
+    (session_id, class_id) [name: 'ix_class_subjects_session']
+    subject_id [name: 'ix_class_subjects_subject']
+  }
+
+  Note: '''Junction class <-> subject per academic session (curriculum).
+
+CHECK constraints:
+- ck_class_subjects_marks: CHECK (((maximum_marks > (0)) AND (passing_marks >= (0)) AND (passing_marks <= maximum_marks)))
+
+Triggers:
+- trg_class_subjects_updated_at -> set_updated_at()'''
+}
+
+Table classes {
+  id uuid [pk, default: `gen_random_uuid()`]
+  branch_id uuid [not null]
+  name varchar(50) [not null]
+  grade_level smallint [not null, note: 'Ordering/promotion key: negative/zero for pre-school (e.g. -2 Playgroup, -1 Nursery, 0 Prep).']
+  description text
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (id, branch_id) [unique, name: 'uq_classes_id_branch']
+    (branch_id, name) [unique, name: 'uq_classes_name']
+    (branch_id, grade_level) [name: 'ix_classes_grade']
+  }
+
+  Note: '''Grades offered by a branch (Playgroup, Nursery, Prep, Grade 1 ... Grade 12).
+
+CHECK constraints:
+- ck_classes_grade: CHECK (((grade_level >= '-3'::integer) AND (grade_level <= 16)))
+
+Triggers:
+- trg_classes_updated_at -> set_updated_at()'''
+}
+
+Table consents {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  consent_type varchar(50) [not null]
+  consent_version varchar(20) [not null]
+  accepted_at timestamptz [not null, default: `now()`]
+  revoked_at timestamptz
+  ip_address inet
+
+  indexes {
+    (user_id, consent_type, consent_version) [unique, name: 'uq_consents']
+  }
+
+  Note: '''Terms/privacy/photo-publication consents per user and version.
+
+CHECK constraints:
+- ck_consents_dates: CHECK (((revoked_at IS NULL) OR (revoked_at >= accepted_at)))'''
+}
+
+Table conversation_members {
+  id uuid [pk, default: `gen_random_uuid()`]
+  conversation_id uuid [not null]
+  user_id uuid [not null]
+  joined_at timestamptz [not null, default: `now()`]
+  left_at timestamptz
+  last_read_at timestamptz
+  is_muted boolean [not null, default: false]
+
+  indexes {
+    (conversation_id, user_id) [unique, name: 'uq_conversation_members']
+    user_id [name: 'ix_conversation_members_user']
+  }
+
+  Note: '''Junction users <-> conversations (M:N).'''
+}
+
+Table conversations {
+  id uuid [pk, default: `gen_random_uuid()`]
+  subject varchar(200)
+  thread_type varchar(20) [not null, default: 'direct']
+  student_id uuid [note: 'NEW. The child a parent-teacher thread is about (for access checks and context).']
+  created_by uuid [not null]
+  status varchar(20) [not null, default: 'open']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    student_id [name: 'ix_conversations_student', note: 'partial index WHERE (student_id IS NOT NULL)']
+  }
+
+  Note: '''Conversations (parent<->teacher, staff groups ...).
+
+CHECK constraints:
+- ck_conversations_status: CHECK (status IN ('open', 'closed', 'archived'))
+- ck_conversations_type: CHECK (thread_type IN ('direct', 'group', 'parent_teacher', 'class', 'support'))
+
+Triggers:
+- trg_conversations_updated_at -> set_updated_at()'''
+}
+
+Table delegated_actions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  staff_task_id uuid [note: 'NEW. Links the action to the delegation that authorised it.']
+  performed_by uuid [not null]
+  performed_for uuid
+  task_type varchar(50) [not null]
+  module varchar(50) [not null]
+  entity_type varchar(60) [not null]
+  entity_id uuid [not null]
+  action varchar(50) [not null]
+  reason text
+  metadata jsonb [not null, default: '{}']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (entity_type, entity_id) [name: 'ix_delegated_actions_entity']
+    (performed_by, created_at) [name: 'ix_delegated_actions_performer']
+    staff_task_id [name: 'ix_delegated_actions_task', note: 'partial index WHERE (staff_task_id IS NOT NULL)']
+  }
+
+  Note: '''Append-only record of work done ON BEHALF of another user ("attendance entered by School Admin for Mr. Ahmed's class").
+
+Triggers:
+- trg_delegated_actions_append_only -> prevent_modification()'''
+}
+
+Table delivery_logs {
+  id uuid [pk, default: `gen_random_uuid()`]
+  notification_id uuid
+  user_id uuid [not null]
+  channel varchar(10) [not null]
+  provider varchar(50) [not null]
+  provider_reference varchar(150)
+  status varchar(20) [not null, default: 'queued']
+  sent_at timestamptz
+  error_message text
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    notification_id [name: 'ix_delivery_logs_notification']
+    (user_id, created_at) [name: 'ix_delivery_logs_user']
+  }
+
+  Note: '''External delivery attempts (SMS/WhatsApp/e-mail/push) with provider status.
+
+CHECK constraints:
+- ck_delivery_logs_channel: CHECK (channel IN ('push', 'sms', 'whatsapp', 'email'))
+- ck_delivery_logs_status: CHECK (status IN ('queued', 'sent', 'delivered', 'failed', 'bounced'))'''
+}
+
+Table departments {
+  id uuid [pk, default: `gen_random_uuid()`]
+  branch_id uuid
+  name varchar(100) [not null]
+  code varchar(20) [not null]
+  description text
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (branch_id, code) [unique, name: 'uq_departments_code', note: 'NULLS NOT DISTINCT']
+  }
+
+  Note: '''Departments (Science, Admin, Accounts...). branch_id NULL = school-wide department.
+
+Triggers:
+- trg_departments_updated_at -> set_updated_at()'''
+}
+
+Table devices {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  device_identifier varchar(255) [not null]
+  device_name varchar(150)
+  device_type varchar(10) [not null]
+  app_type varchar(10)
+  push_token text
+  last_active_at timestamptz
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, device_identifier) [unique, name: 'uq_devices']
+  }
+
+  Note: '''Registered devices and push tokens per user (1:N).
+
+CHECK constraints:
+- ck_devices_app: CHECK (((app_type IS NULL) OR app_type IN ('admin', 'teacher', 'parent')))
+- ck_devices_type: CHECK (device_type IN ('android', 'ios', 'web'))
+
+Triggers:
+- trg_devices_updated_at -> set_updated_at()'''
+}
+
+Table discounts {
+  id uuid [pk, default: `gen_random_uuid()`]
+  student_id uuid [not null]
+  fee_head_id uuid
+  discount_type varchar(20) [not null]
+  discount_value numeric(12,2) [not null]
+  reason text [not null]
+  approved_by uuid [not null]
+  start_date date [not null]
+  end_date date
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (student_id, start_date) [name: 'ix_discounts_student']
+  }
+
+  Note: '''Concessions (sibling, merit, staff-child ...). fee_head_id NULL = applies to all heads.
+
+CHECK constraints:
+- ck_discounts_dates: CHECK (((end_date IS NULL) OR (end_date >= start_date)))
+- ck_discounts_type: CHECK (discount_type IN ('percentage', 'fixed'))
+- ck_discounts_value: CHECK (((discount_value > (0)) AND (((discount_type) <> 'percentage') OR (discount_value <= (100)))))'''
+}
+
+Table drivers {
+  id uuid [pk, default: `gen_random_uuid()`]
+  employee_id uuid [not null, unique]
+  license_number varchar(30) [not null, unique]
+  license_expiry date [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    license_expiry [name: 'ix_drivers_license_expiry']
+  }
+
+  Note: '''Driver details of an employee (1:0..1).
+
+Triggers:
+- trg_drivers_updated_at -> set_updated_at()'''
+}
+
+Table emergency_contacts {
+  id uuid [pk, default: `gen_random_uuid()`]
+  employee_id uuid [not null]
+  contact_name varchar(150) [not null]
+  relationship varchar(50) [not null]
+  phone varchar(20) [not null]
+  address text
+  is_primary boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    employee_id [name: 'ix_emergency_contacts_employee']
+  }
+
+  Note: '''Emergency contacts per employee (1:N).'''
+}
+
+Table employee_documents {
+  id uuid [pk, default: `gen_random_uuid()`]
+  employee_id uuid [not null]
+  document_type varchar(50) [not null]
+  file_name varchar(255)
+  file_path text [not null]
+  uploaded_by uuid
+  verified_by uuid
+  verified_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    employee_id [name: 'ix_employee_documents_employee']
+  }
+
+  Note: '''CV, degrees, CNIC copy, contracts... (1:N per employee).'''
+}
+
+Table employees {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [unique]
+  employee_no varchar(30) [not null, unique]
+  branch_id uuid [not null]
+  department_id uuid
+  designation varchar(100) [not null]
+  employment_type varchar(20) [not null]
+  joining_date date [not null]
+  confirmation_date date
+  leaving_date date
+  employment_status varchar(20) [not null, default: 'active']
+  reporting_manager_id uuid
+  cnic_number varchar(15) [note: 'NEW. Sensitive. Restrict via column privileges / permission employees.cnic.view.']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  indexes {
+    (branch_id, employment_status) [name: 'ix_employees_branch']
+    department_id [name: 'ix_employees_department']
+    reporting_manager_id [name: 'ix_employees_manager']
+    cnic_number [unique, name: 'uq_employees_cnic', note: 'partial index WHERE (cnic_number IS NOT NULL)']
+  }
+
+  Note: '''All staff (teaching and non-teaching). user_id NULL for staff without a login (e.g. drivers, guards).
+
+CHECK constraints:
+- ck_employees_cnic: CHECK (((cnic_number IS NULL) OR ((cnic_number) ~ '^[0-9]{5}-?[0-9]{7}-?[0-9]$')))
+- ck_employees_dates: CHECK ((((confirmation_date IS NULL) OR (confirmation_date >= joining_date)) AND ((leaving_date IS NULL) OR (leaving_date >= joining_date))))
+- ck_employees_not_self_manager: CHECK (((reporting_manager_id IS NULL) OR (reporting_manager_id <> id)))
+- ck_employees_status: CHECK (employment_status IN ('active', 'on_leave', 'suspended', 'resigned', 'terminated', 'retired'))
+- ck_employees_type: CHECK (employment_type IN ('permanent', 'contract', 'probation', 'part_time', 'visiting', 'intern'))
+
+Triggers:
+- trg_employees_updated_at -> set_updated_at()'''
+}
+
+Table enrollments {
+  id uuid [pk, default: `gen_random_uuid()`]
+  student_id uuid [not null]
+  session_id uuid [not null]
+  branch_id uuid [not null]
+  class_id uuid [not null, note: 'Denormalised for reporting; composite FKs guarantee section->class->branch consistency.']
+  section_id uuid [not null]
+  roll_number varchar(20)
+  admission_type varchar(20) [not null, default: 'new']
+  enrollment_date date [not null]
+  end_date date
+  status varchar(20) [not null, default: 'active']
+  is_current boolean [not null, default: true]
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (id, student_id) [unique, name: 'uq_enrollments_id_student']
+    (session_id, class_id) [name: 'ix_enrollments_class']
+    (section_id, session_id) [name: 'ix_enrollments_section', note: 'partial index WHERE is_current']
+    student_id [unique, name: 'uq_enrollments_current', note: 'partial index WHERE is_current']
+    (session_id, section_id, roll_number) [unique, name: 'uq_enrollments_roll', note: 'partial index WHERE ((roll_number IS NOT NULL) AND (status NOT IN (\'transferred_out\', \'cancelled\')))']
+    (student_id, session_id) [unique, name: 'uq_enrollments_session', note: 'partial index WHERE (status NOT IN (\'transferred_out\', \'cancelled\'))']
+  }
+
+  Note: '''Student membership of a class/section in a session; a NEW row per session/class (history is never overwritten).
+
+CHECK constraints:
+- ck_enrollments_admission_type: CHECK (admission_type IN ('new', 'promoted', 'detained', 'transfer_in', 'readmission'))
+- ck_enrollments_current: CHECK (((NOT is_current) OR ((status) = 'active')))
+- ck_enrollments_dates: CHECK (((end_date IS NULL) OR (end_date >= enrollment_date)))
+- ck_enrollments_status: CHECK (status IN ('active', 'promoted', 'detained', 'completed', 'transferred_out', 'withdrawn', 'cancelled'))
+
+Triggers:
+- trg_enrollments_updated_at -> set_updated_at()'''
+}
+
+Table exam_classes {
+  id uuid [pk, default: `gen_random_uuid()`]
+  exam_id uuid [not null]
+  class_id uuid [not null]
+  section_id uuid
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (exam_id, class_id, section_id) [unique, name: 'uq_exam_classes', note: 'NULLS NOT DISTINCT']
+  }
+
+  Note: '''Classes (or specific sections) sitting an exam. section_id NULL = all sections.'''
+}
+
+Table exam_papers {
+  id uuid [pk, default: `gen_random_uuid()`]
+  exam_id uuid [not null]
+  class_subject_id uuid [not null]
+  total_marks numeric(6,2) [not null]
+  passing_marks numeric(6,2) [not null]
+  theory_marks numeric(6,2) [not null]
+  practical_marks numeric(6,2) [not null, default: 0]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (exam_id, class_subject_id) [unique, name: 'uq_exam_papers']
+    class_subject_id [name: 'ix_exam_papers_class_subject']
+  }
+
+  Note: '''Papers of an exam with mark distribution (theory + practical = total).
+
+CHECK constraints:
+- ck_exam_papers_marks: CHECK (((total_marks > (0)) AND (passing_marks >= (0)) AND (passing_marks <= total_marks) AND (theory_marks >= (0)) AND (practical_marks >= (0)) AND ((theory_marks + practical_marks) = total_marks)))
+
+Triggers:
+- trg_exam_papers_updated_at -> set_updated_at()'''
+}
+
+Table exam_registrations {
+  id uuid [pk, default: `gen_random_uuid()`]
+  exam_id uuid [not null]
+  student_id uuid [not null]
+  enrollment_id uuid [not null]
+  roll_number varchar(20)
+  status varchar(20) [not null, default: 'registered']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (exam_id, enrollment_id) [unique, name: 'uq_exam_registrations']
+    student_id [name: 'ix_exam_registrations_student']
+  }
+
+  Note: '''Students registered for an exam.
+
+CHECK constraints:
+- ck_exam_registrations_status: CHECK (status IN ('registered', 'withheld', 'exempted', 'absent', 'cancelled'))'''
+}
+
+Table exam_schedules {
+  id uuid [pk, default: `gen_random_uuid()`]
+  exam_paper_id uuid [not null]
+  section_id uuid
+  exam_date date [not null]
+  start_time time [not null]
+  end_time time [not null]
+  room_id uuid
+  invigilator_id uuid
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (exam_date, room_id) [name: 'ix_exam_schedules_date']
+    exam_paper_id [name: 'ix_exam_schedules_exam_subject']
+    (invigilator_id, exam_date) [name: 'ix_exam_schedules_invigilator']
+  }
+
+  Note: '''Date/time/room sittings of an exam paper (1:N to allow per-section or multi-session sittings).
+
+CHECK constraints:
+- ck_exam_schedules_time: CHECK ((end_time > start_time))'''
+}
+
+Table exams {
+  id uuid [pk, default: `gen_random_uuid()`]
+  session_id uuid [not null]
+  term_id uuid
+  grading_scale_id uuid [note: 'NEW. Scale used to grade this exam (NULL = school default scale).']
+  name varchar(150) [not null]
+  exam_type varchar(20) [not null]
+  start_date date [not null]
+  end_date date [not null]
+  status varchar(20) [not null, default: 'draft']
+  created_by uuid [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (session_id, name) [unique, name: 'uq_exams_name']
+  }
+
+  Note: '''Examination events in a session/term.
+
+CHECK constraints:
+- ck_exams_dates: CHECK ((end_date >= start_date))
+- ck_exams_status: CHECK (status IN ('draft', 'scheduled', 'ongoing', 'marks_entry', 'completed', 'published', 'cancelled'))
+- ck_exams_type: CHECK (exam_type IN ('monthly_test', 'term', 'mid_term', 'final', 'pre_board', 'unit_test', 'quiz', 'practical', 'other'))
+
+Triggers:
+- trg_exams_updated_at -> set_updated_at()'''
+}
+
+Table expense_categories {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(100) [not null, unique]
+  description text
+  account_id uuid
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+
+  Note: '''Expense heads mapped to expense accounts.'''
+}
+
+Table expenses {
+  id uuid [pk, default: `gen_random_uuid()`]
+  expense_number varchar(30) [not null, unique]
+  category_id uuid [not null]
+  branch_id uuid [not null]
+  amount numeric(12,2) [not null]
+  expense_date date [not null]
+  payment_method varchar(20) [not null]
+  description text [not null]
+  attachment_path text
+  recorded_by uuid [not null]
+  approved_by uuid
+  status varchar(20) [not null, default: 'pending']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (branch_id, expense_date) [name: 'ix_expenses_branch_date']
+    category_id [name: 'ix_expenses_category']
+  }
+
+  Note: '''School expenditures with approval workflow.
+
+CHECK constraints:
+- ck_expenses_amount: CHECK ((amount > (0)))
+- ck_expenses_approval: CHECK (((status NOT IN ('approved', 'paid')) OR (approved_by IS NOT NULL)))
+- ck_expenses_method: CHECK (payment_method IN ('cash', 'bank_transfer', 'cheque', 'card', 'online'))
+- ck_expenses_status: CHECK (status IN ('pending', 'approved', 'rejected', 'paid', 'cancelled'))
+
+Triggers:
+- trg_expenses_updated_at -> set_updated_at()'''
+}
+
+Table exports {
+  id uuid [pk, default: `gen_random_uuid()`]
+  requested_by uuid [not null]
+  export_type varchar(50) [not null]
+  filters jsonb [not null, default: '{}']
+  file_path text
+  status varchar(20) [not null, default: 'queued']
+  error_message text
+  completed_at timestamptz
+  expires_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (requested_by, created_at) [name: 'ix_exports_user']
+  }
+
+  Note: '''Async report/data exports (requires reports.export). Files expire.
+
+CHECK constraints:
+- ck_exports_status: CHECK (status IN ('queued', 'running', 'completed', 'failed', 'expired'))'''
+}
+
+Table fee_heads {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(100) [not null, unique]
+  description text
+  category_type varchar(20) [not null]
+  is_recurring boolean [not null, default: true]
+  account_id uuid [note: 'NEW. Income account credited when this fee is invoiced (FK added after accounts).']
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''Fee heads: Tuition, Admission, Examination, Transport, Laboratory ...
+
+CHECK constraints:
+- ck_fee_heads_type: CHECK (category_type IN ('tuition', 'admission', 'examination', 'transport', 'laboratory', 'library', 'sports', 'fine', 'security_deposit', 'other'))
+
+Triggers:
+- trg_fee_heads_updated_at -> set_updated_at()'''
+}
+
+Table fee_items {
+  id uuid [pk, default: `gen_random_uuid()`]
+  fee_structure_id uuid [not null]
+  fee_head_id uuid [not null]
+  amount numeric(12,2) [not null]
+  is_mandatory boolean [not null, default: true]
+
+  indexes {
+    (fee_structure_id, fee_head_id) [unique, name: 'uq_fee_items']
+    fee_head_id [name: 'ix_fee_items_category']
+  }
+
+  Note: '''Amount per fee head inside a fee structure.
+
+CHECK constraints:
+- ck_fee_items_amount: CHECK ((amount >= (0)))'''
+}
+
+Table fee_structures {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(150) [not null]
+  session_id uuid [not null]
+  class_id uuid
+  branch_id uuid
+  frequency varchar(20) [not null]
+  effective_from date [not null]
+  effective_to date
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (session_id, name) [unique, name: 'uq_fee_structures_name']
+    (session_id, class_id, branch_id) [name: 'ix_fee_structures_lookup']
+  }
+
+  Note: '''Fee plan for a session, optionally per class/branch (NULL = applies to all).
+
+CHECK constraints:
+- ck_fee_structures_dates: CHECK (((effective_to IS NULL) OR (effective_to >= effective_from)))
+- ck_fee_structures_frequency: CHECK (frequency IN ('one_time', 'monthly', 'bi_monthly', 'quarterly', 'half_yearly', 'yearly'))
+
+Triggers:
+- trg_fee_structures_updated_at -> set_updated_at()'''
+}
+
+Table files {
+  id uuid [pk, default: `gen_random_uuid()`]
+  uploaded_by uuid
+  entity_type varchar(60) [not null]
+  entity_id uuid
+  original_name varchar(255) [not null]
+  storage_path text [not null, note: 'Object key in the tenant\'s private bucket/prefix; served through signed URLs only.']
+  mime_type varchar(100) [not null]
+  file_size bigint [not null]
+  checksum varchar(128)
+  visibility varchar(20) [not null, default: 'private']
+  created_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  indexes {
+    (entity_type, entity_id) [name: 'ix_files_entity']
+  }
+
+  Note: '''Metadata of every uploaded file (object storage). Polymorphic link via entity_type/entity_id.
+
+CHECK constraints:
+- ck_files_size: CHECK ((file_size >= 0))
+- ck_files_visibility: CHECK (visibility IN ('private', 'internal', 'parents', 'public'))'''
+}
+
+Table gps_logs {
+  id uuid [pk, default: `gen_random_uuid()`]
+  vehicle_id uuid [not null]
+  latitude numeric(9,6) [not null]
+  longitude numeric(9,6) [not null]
+  speed_kmh numeric(5,1)
+  recorded_at timestamptz [not null]
+
+  indexes {
+    (vehicle_id, recorded_at) [name: 'ix_gps_logs_vehicle']
+  }
+
+  Note: '''GPS pings - very high volume. Candidate for monthly range partitioning on recorded_at and short retention.
+
+CHECK constraints:
+- ck_gps_logs_coords: CHECK ((((latitude >= ('-90'::integer)) AND (latitude <= (90))) AND ((longitude >= ('-180'::integer)) AND (longitude <= (180)))))'''
+}
+
+Table grade_bands {
+  id uuid [pk, default: `gen_random_uuid()`]
+  grading_scale_id uuid [not null]
+  minimum_percentage numeric(5,2) [not null]
+  maximum_percentage numeric(5,2) [not null]
+  grade varchar(5) [not null]
+  grade_point numeric(3,2)
+  remarks varchar(100)
+
+  indexes {
+    (grading_scale_id, grade) [unique, name: 'uq_grade_bands_grade']
+  }
+
+  Note: '''Bands of a grading scale (e.g. 80-100 = A+). Non-overlap enforced by trigger.
+
+CHECK constraints:
+- ck_grade_bands_range: CHECK (((minimum_percentage >= (0)) AND (maximum_percentage <= (100)) AND (minimum_percentage <= maximum_percentage)))
+
+Triggers:
+- trg_grade_bands_overlap -> check_grading_band_overlap()'''
+}
+
+Table grades {
+  id uuid [pk, default: `gen_random_uuid()`]
+  submission_id uuid [not null, unique]
+  marks_obtained numeric(6,2) [not null]
+  feedback text
+  graded_by uuid [not null]
+  graded_at timestamptz [not null, default: `now()`]
+
+  Note: '''Grade of a submission (1:0..1). marks_obtained <= assignments.total_marks enforced by trigger.
+
+CHECK constraints:
+- ck_grades_marks: CHECK ((marks_obtained >= (0)))
+
+Triggers:
+- trg_grades_check -> check_assignment_grade()'''
+}
+
+Table grading_scales {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(100) [not null]
+  description text
+  session_id uuid
+  is_default boolean [not null, default: false]
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (name, session_id) [unique, name: 'uq_grading_scales_name', note: 'NULLS NOT DISTINCT']
+    is_default [unique, name: 'uq_grading_scales_default', note: 'partial index WHERE is_default']
+  }
+
+  Note: '''Grading systems (percentage bands, GPA, board-specific). Supports differing Pakistani assessment schemes.
+
+Triggers:
+- trg_grading_scales_updated_at -> set_updated_at()'''
+}
+
+Table guardians {
+  id uuid [pk, default: `gen_random_uuid()`]
+  student_id uuid [not null]
+  parent_id uuid [not null]
+  relationship varchar(20) [not null]
+  is_primary boolean [not null, default: false]
+  is_emergency_contact boolean [not null, default: false]
+  can_view_results boolean [not null, default: true]
+  can_view_fees boolean [not null, default: true]
+  can_pay_fees boolean [not null, default: true]
+  can_receive_notifications boolean [not null, default: true]
+  access_status varchar(20) [not null, default: 'pending']
+  approved_by uuid
+  approved_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (student_id, parent_id) [unique, name: 'uq_guardians']
+    parent_id [name: 'ix_guardians_parent']
+    student_id [unique, name: 'uq_guardians_one_primary', note: 'partial index WHERE is_primary']
+  }
+
+  Note: '''Junction students <-> parents (M:N) with per-link access rights. Parent-app authorisation MUST check this table.
+
+CHECK constraints:
+- ck_guardians_access: CHECK (access_status IN ('pending', 'approved', 'revoked', 'blocked'))
+- ck_guardians_pay_requires_view: CHECK (((NOT can_pay_fees) OR can_view_fees))
+- ck_guardians_relationship: CHECK (relationship IN ('father', 'mother', 'guardian', 'grandfather', 'grandmother', 'brother', 'sister', 'uncle', 'aunt', 'other'))
+
+Triggers:
+- trg_guardians_updated_at -> set_updated_at()'''
+}
+
+Table holidays {
+  id uuid [pk, default: `gen_random_uuid()`]
+  branch_id uuid
+  name varchar(150) [not null]
+  start_date date [not null]
+  end_date date [not null]
+  description text
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (start_date, end_date) [name: 'ix_holidays_dates']
+  }
+
+  Note: '''Holidays (attendance is not expected). branch_id NULL = whole school.
+
+CHECK constraints:
+- ck_holidays_dates: CHECK ((end_date >= start_date))'''
+}
+
+Table homework {
+  id uuid [pk, default: `gen_random_uuid()`]
+  teacher_subject_id uuid [not null]
+  title varchar(200) [not null]
+  description text [not null]
+  assigned_date date [not null, default: `CURRENT_DATE`]
+  due_date date [not null]
+  status varchar(20) [not null, default: 'draft']
+  created_by uuid [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (teacher_subject_id, assigned_date) [name: 'ix_homework_assignment']
+    due_date [name: 'ix_homework_due', note: 'partial index WHERE ((status) = \'published\')']
+  }
+
+  Note: '''Homework posted by a teacher for their class-subject-section.
+
+CHECK constraints:
+- ck_homework_dates: CHECK ((due_date >= assigned_date))
+- ck_homework_status: CHECK (status IN ('draft', 'published', 'closed', 'cancelled'))
+
+Triggers:
+- trg_homework_updated_at -> set_updated_at()'''
+}
+
+Table homework_files {
+  id uuid [pk, default: `gen_random_uuid()`]
+  homework_id uuid [not null]
+  file_name varchar(255) [not null]
+  file_path text [not null]
+  uploaded_by uuid
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    homework_id [name: 'ix_homework_files_homework']
+  }
+
+  Note: '''Files attached to homework (1:N).'''
+}
+
+Table integrations {
+  id uuid [pk, default: `gen_random_uuid()`]
+  provider varchar(50) [not null]
+  integration_type varchar(20) [not null]
+  credentials_secret_ref varchar(255) [note: 'Secrets-manager reference (was credentials_secret_key). No API keys in the DB.']
+  configuration jsonb [not null, default: '{}']
+  status varchar(20) [not null, default: 'inactive']
+  configured_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (provider, integration_type) [unique, name: 'uq_integrations']
+  }
+
+  Note: '''School-level integrations (own SMS gateway, JazzCash merchant, Firebase project ...).
+
+CHECK constraints:
+- ck_integrations_status: CHECK (status IN ('active', 'inactive', 'error'))
+- ck_integrations_type: CHECK (integration_type IN ('sms', 'whatsapp', 'email', 'push', 'payment_gateway', 'biometric', 'other'))
+
+Triggers:
+- trg_integrations_updated_at -> set_updated_at()'''
+}
+
+Table invoice_adjustments {
+  id uuid [pk, default: `gen_random_uuid()`]
+  invoice_id uuid [not null]
+  adjustment_type varchar(20) [not null]
+  amount numeric(12,2) [not null]
+  reason text [not null]
+  approved_by uuid [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    invoice_id [name: 'ix_invoice_adjustments_invoice']
+  }
+
+  Note: '''Auditable changes to an issued invoice (instead of silently editing it).
+
+CHECK constraints:
+- ck_invoice_adjustments_amount: CHECK ((amount > (0)))
+- ck_invoice_adjustments_type: CHECK (adjustment_type IN ('discount', 'waiver', 'fine', 'late_fee', 'correction_increase', 'correction_decrease'))'''
+}
+
+Table invoice_items {
+  id uuid [pk, default: `gen_random_uuid()`]
+  invoice_id uuid [not null]
+  fee_head_id uuid [not null]
+  description varchar(255) [not null]
+  quantity numeric(8,2) [not null, default: 1]
+  unit_amount numeric(12,2) [not null]
+  total_amount numeric(12,2) [note: 'GENERATED ALWAYS AS round((quantity * unit_amount), 2) STORED.']
+
+  indexes {
+    fee_head_id [name: 'ix_invoice_items_category']
+    invoice_id [name: 'ix_invoice_items_invoice']
+  }
+
+  Note: '''Lines of an invoice (snapshot of fee amounts at billing). invoice.subtotal is recalculated from these by trigger.
+
+CHECK constraints:
+- ck_invoice_items_values: CHECK (((quantity > (0)) AND (unit_amount >= (0))))
+
+Triggers:
+- trg_invoice_items_subtotal -> recalc_invoice_subtotal()'''
+}
+
+Table invoices {
+  id uuid [pk, default: `gen_random_uuid()`]
+  invoice_number varchar(40) [not null, unique]
+  student_id uuid [not null]
+  enrollment_id uuid [not null]
+  branch_id uuid [not null]
+  billing_period varchar(20) [not null, note: 'e.g. 2026-09 for monthly, 2026-Q3, 2026-27 for yearly.']
+  issue_date date [not null, default: `CURRENT_DATE`]
+  due_date date [not null]
+  subtotal numeric(12,2) [not null, default: 0]
+  discount_amount numeric(12,2) [not null, default: 0]
+  fine_amount numeric(12,2) [not null, default: 0]
+  total_amount numeric(12,2) [note: 'GENERATED ALWAYS AS ((subtotal - discount_amount) + fine_amount) STORED.']
+  paid_amount numeric(12,2) [not null, default: 0]
+  balance_amount numeric(12,2) [note: 'GENERATED ALWAYS AS (((subtotal - discount_amount) + fine_amount) - paid_amount) STORED.']
+  status varchar(20) [not null, default: 'draft']
+  generated_by uuid [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (branch_id, due_date) [name: 'ix_invoices_outstanding', note: 'partial index WHERE status IN (\'issued\', \'partially_paid\', \'overdue\')']
+    (billing_period, branch_id) [name: 'ix_invoices_period']
+    (student_id, issue_date) [name: 'ix_invoices_student']
+  }
+
+  Note: '''Student fee invoices; amounts are a snapshot at billing time. paid_amount is maintained from payment_allocations by trigger.
+
+CHECK constraints:
+- ck_invoices_amounts: CHECK (((subtotal >= (0)) AND (discount_amount >= (0)) AND (fine_amount >= (0)) AND (discount_amount <= subtotal) AND (paid_amount >= (0)) AND (paid_amount <= ((subtotal - discount_amount) + fine_amount))))
+- ck_invoices_dates: CHECK ((due_date >= issue_date))
+- ck_invoices_status: CHECK (status IN ('draft', 'issued', 'partially_paid', 'paid', 'overdue', 'cancelled', 'void'))
+
+Triggers:
+- trg_invoices_updated_at -> set_updated_at()'''
+}
+
+Table item_categories {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(100) [not null, unique]
+  description text
+  created_at timestamptz [not null, default: `now()`]
+
+  Note: '''Categories for consumables and fixed assets.'''
+}
+
+Table items {
+  id uuid [pk, default: `gen_random_uuid()`]
+  category_id uuid [not null]
+  name varchar(150) [not null]
+  item_code varchar(30) [not null, unique]
+  unit varchar(20) [not null]
+  minimum_stock numeric(12,2) [not null, default: 0]
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    category_id [name: 'ix_items_category']
+  }
+
+  Note: '''Stock-keeping items (stationery, uniforms, lab supplies ...).
+
+CHECK constraints:
+- ck_items_min: CHECK ((minimum_stock >= (0)))
+
+Triggers:
+- trg_items_updated_at -> set_updated_at()'''
+}
+
+Table journal_entries {
+  id uuid [pk, default: `gen_random_uuid()`]
+  entry_number varchar(30) [not null, unique]
+  accounting_period_id uuid [not null]
+  entry_date date [not null]
+  description text [not null]
+  source_type varchar(40) [note: 'Polymorphic origin: fee_payment, fee_invoice, expense, payroll_run, fee_refund ...']
+  source_id uuid
+  reversal_of_id uuid
+  created_by uuid [not null]
+  posted_by uuid
+  posted_at timestamptz
+  status varchar(10) [not null, default: 'draft']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (accounting_period_id, entry_date) [name: 'ix_journal_entries_period']
+    (source_type, source_id) [name: 'ix_journal_entries_source']
+  }
+
+  Note: '''Journal headers. A posted entry must balance (debit = credit) and becomes immutable (triggers). Corrections = reversal entries.
+
+CHECK constraints:
+- ck_journal_entries_posted: CHECK ((((status) = 'draft') OR ((status) = 'void') OR (posted_at IS NOT NULL)))
+- ck_journal_entries_status: CHECK (status IN ('draft', 'posted', 'reversed', 'void'))
+
+Triggers:
+- trg_journal_entries_check -> check_journal_entry()
+- trg_journal_entries_updated_at -> set_updated_at()'''
+}
+
+Table journal_lines {
+  id uuid [pk, default: `gen_random_uuid()`]
+  journal_entry_id uuid [not null]
+  account_id uuid [not null]
+  debit numeric(14,2) [not null, default: 0]
+  credit numeric(14,2) [not null, default: 0]
+  branch_id uuid [note: 'NEW. Cost-centre for branch-wise P&L.']
+  description text
+
+  indexes {
+    account_id [name: 'ix_journal_lines_account']
+    journal_entry_id [name: 'ix_journal_lines_entry']
+  }
+
+  Note: '''Debit/credit lines: exactly one side non-zero per line.
+
+CHECK constraints:
+- ck_journal_lines_amounts: CHECK (((debit >= (0)) AND (credit >= (0)) AND ((debit = (0)) <> (credit = (0)))))
+
+Triggers:
+- trg_journal_lines_protect -> protect_journal_lines()'''
+}
+
+Table leave_balances {
+  id uuid [pk, default: `gen_random_uuid()`]
+  employee_id uuid [not null]
+  leave_type_id uuid [not null]
+  academic_or_calendar_year smallint [not null]
+  allocated_days numeric(5,1) [not null, default: 0]
+  used_days numeric(5,1) [not null, default: 0]
+  remaining_days numeric(5,1) [note: 'GENERATED ALWAYS AS (allocated_days - used_days) STORED. Generated: allocated_days - used_days (may go negative for unpaid excess).']
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (employee_id, leave_type_id, academic_or_calendar_year) [unique, name: 'uq_leave_balances']
+  }
+
+  Note: '''Leave entitlement and usage per employee/type/year.
+
+CHECK constraints:
+- ck_leave_balances_days: CHECK (((allocated_days >= (0)) AND (used_days >= (0))))
+
+Triggers:
+- trg_leave_balances_updated_at -> set_updated_at()'''
+}
+
+Table leave_requests {
+  id uuid [pk, default: `gen_random_uuid()`]
+  student_id uuid [not null]
+  parent_id uuid [not null]
+  start_date date [not null]
+  end_date date [not null]
+  reason text [not null]
+  status varchar(20) [not null, default: 'pending']
+  reviewed_by uuid
+  reviewed_at timestamptz
+  review_remarks text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (parent_id, start_date) [name: 'ix_leave_requests_parent']
+    status [name: 'ix_leave_requests_pending', note: 'partial index WHERE ((status) = \'pending\')']
+    (student_id, start_date) [name: 'ix_leave_requests_student']
+  }
+
+  Note: '''Student leave requested by a parent. Composite FK to guardians guarantees the parent is a guardian of that student.
+
+CHECK constraints:
+- ck_leave_requests_dates: CHECK ((end_date >= start_date))
+- ck_leave_requests_status: CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled'))
+
+Triggers:
+- trg_leave_requests_updated_at -> set_updated_at()'''
+}
+
+Table leave_types {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(60) [not null, unique]
+  annual_allowance numeric(5,1) [not null, default: 0]
+  is_paid boolean [not null, default: true]
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''Leave categories (Casual, Sick, Maternity ...) with yearly allowance in days.
+
+CHECK constraints:
+- ck_leave_types_allowance: CHECK ((annual_allowance >= (0)))
+
+Triggers:
+- trg_leave_types_updated_at -> set_updated_at()'''
+}
+
+Table leaves {
+  id uuid [pk, default: `gen_random_uuid()`]
+  employee_id uuid [not null]
+  leave_type_id uuid [not null]
+  start_date date [not null]
+  end_date date [not null]
+  total_days numeric(5,1) [not null]
+  reason text [not null]
+  status varchar(20) [not null, default: 'pending']
+  approved_by uuid
+  decided_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (employee_id, start_date) [name: 'ix_leaves_employee']
+    status [name: 'ix_leaves_pending', note: 'partial index WHERE ((status) = \'pending\')']
+  }
+
+  Note: '''Leave applications of staff (1:N per employee).
+
+CHECK constraints:
+- ck_leaves_dates: CHECK ((end_date >= start_date))
+- ck_leaves_days: CHECK ((total_days > (0)))
+- ck_leaves_status: CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled'))
+
+Triggers:
+- trg_leaves_updated_at -> set_updated_at()'''
+}
+
+Table lesson_plans {
+  id uuid [pk, default: `gen_random_uuid()`]
+  teacher_subject_id uuid [not null]
+  topic_id uuid
+  lesson_title varchar(200) [not null]
+  lesson_date date [not null]
+  objectives text
+  activities text
+  status varchar(20) [not null, default: 'draft']
+  created_by uuid [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (teacher_subject_id, lesson_date) [name: 'ix_lesson_plans_assignment']
+    topic_id [name: 'ix_lesson_plans_topic', note: 'partial index WHERE (topic_id IS NOT NULL)']
+  }
+
+  Note: '''Lesson plans written against a teaching assignment.
+
+CHECK constraints:
+- ck_lesson_plans_status: CHECK (status IN ('draft', 'submitted', 'approved', 'delivered', 'cancelled'))
+
+Triggers:
+- trg_lesson_plans_updated_at -> set_updated_at()'''
+}
+
+Table login_sessions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  session_token_hash varchar(128) [not null, unique]
+  device_id uuid
+  ip_address inet
+  user_agent text
+  created_at timestamptz [not null, default: `now()`]
+  last_seen_at timestamptz
+  expires_at timestamptz [not null]
+  revoked_at timestamptz
+
+  indexes {
+    device_id [name: 'ix_login_sessions_device', note: 'partial index WHERE (device_id IS NOT NULL)']
+    (user_id, expires_at) [name: 'ix_login_sessions_user']
+  }
+
+  Note: '''Login sessions / refresh tokens (hash only). revoked_at enables forced logout.
+
+CHECK constraints:
+- ck_login_sessions_expiry: CHECK ((expires_at > created_at))'''
+}
+
+Table marks {
+  id uuid [pk, default: `gen_random_uuid()`]
+  exam_paper_id uuid [not null]
+  student_id uuid [not null]
+  enrollment_id uuid [not null]
+  attendance_status varchar(10) [not null, default: 'present', note: 'NEW. Distinguishes absent (no marks) from zero marks.']
+  theory_obtained numeric(6,2)
+  practical_obtained numeric(6,2)
+  obtained_marks numeric(6,2) [note: 'GENERATED ALWAYS AS 
+CASE
+    WHEN ((theory_obtained IS NULL) AND (practical_obtained IS NULL)) THEN NULL
+    ELSE (COALESCE(theory_obtained, (0)) + COALESCE(practical_obtained, (0)))
+END STORED. Generated: theory_obtained + practical_obtained (removes inconsistency).']
+  remarks text
+  entered_by uuid [not null]
+  approved_by uuid
+  approved_at timestamptz
+  approval_status varchar(20) [not null, default: 'draft']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (exam_paper_id, enrollment_id) [unique, name: 'uq_marks']
+    enrollment_id [name: 'ix_marks_enrollment']
+    student_id [name: 'ix_marks_student']
+  }
+
+  Note: '''Marks per student per exam paper. Upper bounds vs exam_papers checked by trigger.
+
+CHECK constraints:
+- ck_marks_absent: CHECK ((((attendance_status) = 'present') OR ((theory_obtained IS NULL) AND (practical_obtained IS NULL))))
+- ck_marks_approval: CHECK (approval_status IN ('draft', 'submitted', 'approved', 'rejected', 'locked'))
+- ck_marks_attendance: CHECK (attendance_status IN ('present', 'absent', 'exempt'))
+- ck_marks_values: CHECK ((((theory_obtained IS NULL) OR (theory_obtained >= (0))) AND ((practical_obtained IS NULL) OR (practical_obtained >= (0)))))
+
+Triggers:
+- trg_marks_check -> check_student_marks()
+- trg_marks_updated_at -> set_updated_at()'''
+}
+
+Table messages {
+  id uuid [pk, default: `gen_random_uuid()`]
+  conversation_id uuid [not null]
+  sender_id uuid [not null]
+  message text [not null]
+  attachment_path text
+  sent_at timestamptz [not null, default: `now()`]
+  edited_at timestamptz
+  deleted_at timestamptz
+
+  indexes {
+    (conversation_id, sent_at) [name: 'ix_messages_thread']
+  }
+
+  Note: '''Messages inside a thread. Sender must be a participant (application + trigger check).
+
+Triggers:
+- trg_messages_sender -> check_message_sender()'''
+}
+
+Table migrations {
+  version varchar(30) [pk]
+  description varchar(255) [not null]
+  checksum varchar(128)
+  applied_at timestamptz [not null, default: `now()`]
+
+  Note: '''NEW. Migrations applied to this school schema. Latest version is mirrored in master.school_schemas.schema_version.'''
+}
+
+Table notification_preferences {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  event_key varchar(100) [not null]
+  channel varchar(10) [not null]
+  is_enabled boolean [not null, default: true]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, event_key, channel) [unique, name: 'uq_notification_preferences']
+  }
+
+  Note: '''Per-user opt-in/out per event and channel.
+
+CHECK constraints:
+- ck_notification_preferences_channel: CHECK (channel IN ('in_app', 'push', 'sms', 'whatsapp', 'email'))
+
+Triggers:
+- trg_notification_preferences_updated_at -> set_updated_at()'''
+}
+
+Table notification_templates {
+  id uuid [pk, default: `gen_random_uuid()`]
+  template_key varchar(100) [not null]
+  channel varchar(10) [not null]
+  language varchar(10) [not null, default: 'en']
+  title_template varchar(255)
+  body_template text [not null]
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (template_key, channel, language) [unique, name: 'uq_notification_templates']
+  }
+
+  Note: '''Message templates per event, channel and language (en, ur ...).
+
+CHECK constraints:
+- ck_notification_templates_channel: CHECK (channel IN ('in_app', 'push', 'sms', 'whatsapp', 'email'))
+
+Triggers:
+- trg_notification_templates_updated_at -> set_updated_at()'''
+}
+
+Table notifications {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  title varchar(200) [not null]
+  body text [not null]
+  notification_type varchar(50) [not null]
+  reference_type varchar(60)
+  reference_id uuid
+  read_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    user_id [name: 'ix_notifications_unread', note: 'partial index WHERE (read_at IS NULL)']
+    (user_id, created_at) [name: 'ix_notifications_user']
+  }
+
+  Note: '''In-app notification inbox per user (high volume; prune via retention_rules).'''
+}
+
+Table online_payments {
+  id uuid [pk, default: `gen_random_uuid()`]
+  payment_id uuid
+  invoice_id uuid
+  provider varchar(30) [not null]
+  provider_transaction_id varchar(150)
+  request_reference varchar(100) [not null]
+  amount numeric(12,2) [not null]
+  status varchar(20) [not null, default: 'initiated']
+  verified_at timestamptz
+  raw_response jsonb [note: 'Gateway payload; must be stripped of card/PII data before storage.']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (provider, request_reference) [unique, name: 'uq_online_payments_request']
+    invoice_id [name: 'ix_online_payments_invoice', note: 'partial index WHERE (invoice_id IS NOT NULL)']
+    payment_id [name: 'ix_online_payments_payment', note: 'partial index WHERE (payment_id IS NOT NULL)']
+    (provider, provider_transaction_id) [unique, name: 'uq_online_payments_provider_txn', note: 'partial index WHERE (provider_transaction_id IS NOT NULL)']
+  }
+
+  Note: '''Online gateway attempts (JazzCash, Easypaisa, cards...). A fee_payment is created only after a verified callback.
+
+CHECK constraints:
+- ck_online_payments_amount: CHECK ((amount > (0)))
+- ck_online_payments_status: CHECK (status IN ('initiated', 'pending', 'succeeded', 'failed', 'cancelled', 'expired'))
+
+Triggers:
+- trg_online_payments_updated_at -> set_updated_at()'''
+}
+
+Table otp_codes {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  purpose varchar(30) [not null]
+  channel varchar(10) [not null]
+  token_hash varchar(128) [not null, unique]
+  attempts smallint [not null, default: 0]
+  expires_at timestamptz [not null]
+  consumed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, purpose, created_at) [name: 'ix_otp_codes_user']
+  }
+
+  Note: '''NEW. OTP / magic-link / reset tokens (hashed) backing email_verified_at, phone_verified_at and password resets.
+
+CHECK constraints:
+- ck_otp_codes_attempts: CHECK (((attempts >= 0) AND (attempts <= 20)))
+- ck_otp_codes_channel: CHECK (channel IN ('email', 'sms', 'whatsapp'))
+- ck_otp_codes_purpose: CHECK (purpose IN ('email_verification', 'phone_verification', 'password_reset', 'invitation', 'login_otp'))'''
+}
+
+Table parents {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null, unique]
+  occupation varchar(100)
+  workplace varchar(150)
+  cnic_number varchar(15) [note: 'Sensitive (NADRA CNIC). Restrict access.']
+  address text
+  preferred_language varchar(10) [not null, default: 'en']
+  notification_preference jsonb [not null, default: '{}']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  indexes {
+    cnic_number [unique, name: 'uq_parents_cnic', note: 'partial index WHERE ((cnic_number IS NOT NULL) AND (deleted_at IS NULL))']
+  }
+
+  Note: '''Parent/guardian persons (1:1 with a users login). Linked to students through guardians.
+
+CHECK constraints:
+- ck_parents_cnic: CHECK (((cnic_number IS NULL) OR ((cnic_number) ~ '^[0-9]{5}-?[0-9]{7}-?[0-9]$')))
+
+Triggers:
+- trg_parents_updated_at -> set_updated_at()'''
+}
+
+Table payment_allocations {
+  id uuid [pk, default: `gen_random_uuid()`]
+  payment_id uuid [not null]
+  invoice_id uuid [not null]
+  allocated_amount numeric(12,2) [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (payment_id, invoice_id) [unique, name: 'uq_payment_allocations']
+    invoice_id [name: 'ix_payment_allocations_invoice']
+  }
+
+  Note: '''Splits a payment across invoices (M:N payments <-> invoices). Sum per payment <= payment.amount (trigger).
+
+CHECK constraints:
+- ck_payment_allocations_amount: CHECK ((allocated_amount > (0)))
+
+Triggers:
+- trg_payment_allocations_change -> on_payment_allocation_change()'''
+}
+
+Table payment_reminders {
+  id uuid [pk, default: `gen_random_uuid()`]
+  invoice_id uuid [not null]
+  reminder_type varchar(20) [not null]
+  channel varchar(10) [not null, default: 'sms']
+  scheduled_at timestamptz [not null]
+  sent_at timestamptz
+  status varchar(20) [not null, default: 'scheduled']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    scheduled_at [name: 'ix_payment_reminders_due', note: 'partial index WHERE ((status) = \'scheduled\')']
+    invoice_id [name: 'ix_payment_reminders_invoice']
+  }
+
+  Note: '''Scheduled payment reminders per invoice.
+
+CHECK constraints:
+- ck_payment_reminders_channel: CHECK (channel IN ('sms', 'whatsapp', 'email', 'push', 'in_app'))
+- ck_payment_reminders_status: CHECK (status IN ('scheduled', 'sent', 'failed', 'cancelled'))
+- ck_payment_reminders_type: CHECK (reminder_type IN ('before_due', 'on_due', 'overdue', 'final_notice'))'''
+}
+
+Table payments {
+  id uuid [pk, default: `gen_random_uuid()`]
+  student_id uuid [not null]
+  receipt_number varchar(40) [not null, unique]
+  amount numeric(12,2) [not null]
+  payment_date timestamptz [not null, default: `now()`]
+  payment_method varchar(20) [not null]
+  transaction_reference varchar(100)
+  provider_reference varchar(150)
+  collected_by uuid [note: 'Cashier for counter payments; NULL allowed for online gateway payments.']
+  paid_by_parent_id uuid [note: 'NEW. Parent who paid via the parent app (guardians.can_pay_fees must be true - application check).']
+  status varchar(20) [not null, default: 'pending']
+  notes text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    payment_date [name: 'ix_payments_date', note: 'partial index WHERE ((status) = \'confirmed\')']
+    paid_by_parent_id [name: 'ix_payments_parent', note: 'partial index WHERE (paid_by_parent_id IS NOT NULL)']
+    (student_id, payment_date) [name: 'ix_payments_student']
+    (payment_method, provider_reference) [unique, name: 'uq_payments_provider_ref', note: 'partial index WHERE (provider_reference IS NOT NULL)']
+  }
+
+  Note: '''Money received. Confirmed payments are immutable (trigger); corrections use refunds / status reversed.
+
+CHECK constraints:
+- ck_payments_amount: CHECK ((amount > (0)))
+- ck_payments_collector: CHECK (((collected_by IS NOT NULL) OR (payment_method NOT IN ('cash', 'cheque'))))
+- ck_payments_method: CHECK (payment_method IN ('cash', 'bank_deposit', 'bank_transfer', 'cheque', 'card', 'jazzcash', 'easypaisa', 'raast', 'online_other'))
+- ck_payments_status: CHECK (status IN ('pending', 'confirmed', 'failed', 'cancelled', 'refunded', 'partially_refunded', 'reversed'))
+
+Triggers:
+- trg_payments_protect -> protect_fee_payment()
+- trg_payments_status -> on_fee_payment_status_change()
+- trg_payments_updated_at -> set_updated_at()'''
+}
+
+Table payroll_runs {
+  id uuid [pk, default: `gen_random_uuid()`]
+  payroll_month smallint [not null]
+  payroll_year smallint [not null]
+  branch_id uuid
+  start_date date [not null]
+  end_date date [not null]
+  status varchar(20) [not null, default: 'draft']
+  generated_by uuid [not null]
+  approved_by uuid
+  approved_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (payroll_year, payroll_month, branch_id) [unique, name: 'uq_payroll_runs', note: 'NULLS NOT DISTINCT']
+  }
+
+  Note: '''Monthly payroll batch, school-wide (branch_id NULL) or per branch.
+
+CHECK constraints:
+- ck_payroll_runs_approval: CHECK (((status NOT IN ('approved', 'paid')) OR (approved_by IS NOT NULL)))
+- ck_payroll_runs_dates: CHECK ((end_date >= start_date))
+- ck_payroll_runs_month: CHECK (((payroll_month >= 1) AND (payroll_month <= 12)))
+- ck_payroll_runs_status: CHECK (status IN ('draft', 'processing', 'pending_approval', 'approved', 'paid', 'cancelled'))
+- ck_payroll_runs_year: CHECK (((payroll_year >= 2000) AND (payroll_year <= 2100)))
+
+Triggers:
+- trg_payroll_runs_updated_at -> set_updated_at()'''
+}
+
+Table payslip_adjustments {
+  id uuid [pk, default: `gen_random_uuid()`]
+  payslip_id uuid [not null]
+  adjustment_type varchar(20) [not null]
+  amount numeric(12,2) [not null]
+  description text [not null]
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    payslip_id [name: 'ix_payslip_adjustments_item']
+  }
+
+  Note: '''Itemised one-off changes on a payslip.
+
+CHECK constraints:
+- ck_payslip_adjustments_amount: CHECK ((amount > (0)))
+- ck_payslip_adjustments_type: CHECK (adjustment_type IN ('bonus', 'arrears', 'overtime', 'advance_recovery', 'loan_recovery', 'leave_deduction', 'tax', 'other_addition', 'other_deduction'))'''
+}
+
+Table payslip_files {
+  id uuid [pk, default: `gen_random_uuid()`]
+  payslip_id uuid [not null]
+  document_type varchar(30) [not null]
+  file_path text [not null]
+  generated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (payslip_id, document_type) [unique, name: 'uq_payslip_files']
+  }
+
+  Note: '''Generated payslips and related PDFs.
+
+CHECK constraints:
+- ck_payslip_files_type: CHECK (document_type IN ('payslip', 'bank_advice', 'tax_certificate', 'other'))'''
+}
+
+Table payslips {
+  id uuid [pk, default: `gen_random_uuid()`]
+  payroll_run_id uuid [not null]
+  employee_id uuid [not null]
+  basic_salary numeric(12,2) [not null]
+  allowances numeric(12,2) [not null, default: 0]
+  overtime numeric(12,2) [not null, default: 0]
+  deductions numeric(12,2) [not null, default: 0]
+  net_salary numeric(12,2) [note: 'GENERATED ALWAYS AS (((basic_salary + allowances) + overtime) - deductions) STORED. Generated: basic + allowances + overtime - deductions.']
+  payment_status varchar(20) [not null, default: 'unpaid']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (payroll_run_id, employee_id) [unique, name: 'uq_payslips']
+    employee_id [name: 'ix_payslips_employee']
+  }
+
+  Note: '''Payslip line per employee per run. Amounts are a snapshot; adjustments are folded into allowances/deductions/overtime.
+
+CHECK constraints:
+- ck_payslips_amounts: CHECK (((basic_salary >= (0)) AND (allowances >= (0)) AND (overtime >= (0)) AND (deductions >= (0))))
+- ck_payslips_status: CHECK (payment_status IN ('unpaid', 'partially_paid', 'paid', 'on_hold'))
+
+Triggers:
+- trg_payslips_updated_at -> set_updated_at()'''
+}
+
+Table period_attendance {
+  id uuid [pk, default: `gen_random_uuid()`]
+  attendance_id uuid [not null]
+  attendance_period_id uuid [not null]
+  status varchar(10) [not null]
+  marked_by uuid [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (attendance_id, attendance_period_id) [unique, name: 'uq_period_attendance']
+  }
+
+  Note: '''Per-period marks under a daily attendance row (1:N).
+
+CHECK constraints:
+- ck_period_attendance_status: CHECK (status IN ('present', 'absent', 'late', 'leave'))'''
+}
+
+Table permissions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  module varchar(50) [not null]
+  submodule varchar(50)
+  permission_key varchar(100) [not null, unique]
+  permission_name varchar(150) [not null]
+  description text
+  is_sensitive boolean [not null, default: false, note: 'NEW. Marks permissions guarding private data (students.medical.view, students.bform.view, payroll.view).']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (module, submodule) [name: 'ix_permissions_module']
+  }
+
+  Note: '''Atomic permissions (students.view, fees.refund, exams.publish ...). Seeded from code; identical keys in every tenant.
+
+CHECK constraints:
+- ck_permissions_key: CHECK (((permission_key) ~ '^[a-z0-9_]+(\\.[a-z0-9_]+)+$'))'''
+}
+
+Table promotions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  student_id uuid [not null]
+  old_enrollment_id uuid [not null, unique]
+  new_enrollment_id uuid [not null, unique]
+  promotion_type varchar(20) [not null, default: 'promoted']
+  promotion_date date [not null]
+  promoted_by uuid [not null]
+  remarks text
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    student_id [name: 'ix_promotions_student']
+  }
+
+  Note: '''Links an old enrollment to the next one. Composite FKs ensure both enrollments belong to the same student.
+
+CHECK constraints:
+- ck_promotions_distinct: CHECK ((old_enrollment_id <> new_enrollment_id))
+- ck_promotions_type: CHECK (promotion_type IN ('promoted', 'detained', 'double_promoted'))'''
+}
+
+Table published_results {
+  id uuid [pk, default: `gen_random_uuid()`]
+  exam_id uuid [not null]
+  class_id uuid [not null]
+  section_id uuid
+  published_by uuid [not null]
+  published_at timestamptz [not null, default: `now()`]
+  status varchar(20) [not null, default: 'published']
+
+  indexes {
+    (exam_id, class_id, section_id) [unique, name: 'uq_published_results', note: 'NULLS NOT DISTINCT']
+  }
+
+  Note: '''Publishing results of an exam to parents for a class/section.
+
+CHECK constraints:
+- ck_published_results_status: CHECK (status IN ('scheduled', 'published', 'withdrawn'))'''
+}
+
+Table purchase_order_items {
+  id uuid [pk, default: `gen_random_uuid()`]
+  purchase_order_id uuid [not null]
+  item_id uuid [not null]
+  quantity numeric(12,2) [not null]
+  unit_price numeric(12,2) [not null]
+  line_total numeric(14,2) [note: 'GENERATED ALWAYS AS round((quantity * unit_price), 2) STORED.']
+  received_quantity numeric(12,2) [not null, default: 0]
+
+  indexes {
+    (purchase_order_id, item_id) [unique, name: 'uq_purchase_order_items']
+    item_id [name: 'ix_purchase_order_items_item']
+  }
+
+  Note: '''Lines of a purchase order.
+
+CHECK constraints:
+- ck_purchase_order_items_values: CHECK (((quantity > (0)) AND (unit_price >= (0)) AND (received_quantity >= (0)) AND (received_quantity <= quantity)))
+
+Triggers:
+- trg_purchase_order_items_total -> recalc_purchase_order_total()'''
+}
+
+Table purchase_orders {
+  id uuid [pk, default: `gen_random_uuid()`]
+  order_number varchar(30) [not null, unique]
+  supplier_id uuid [not null]
+  branch_id uuid [not null]
+  order_date date [not null, default: `CURRENT_DATE`]
+  status varchar(20) [not null, default: 'draft']
+  total_amount numeric(12,2) [not null, default: 0]
+  created_by uuid
+  approved_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (supplier_id, order_date) [name: 'ix_purchase_orders_supplier']
+  }
+
+  Note: '''Procurement orders. total_amount is maintained from purchase_order_items by trigger.
+
+CHECK constraints:
+- ck_purchase_orders_status: CHECK (status IN ('draft', 'submitted', 'approved', 'ordered', 'partially_received', 'received', 'cancelled'))
+- ck_purchase_orders_total: CHECK ((total_amount >= (0)))
+
+Triggers:
+- trg_purchase_orders_updated_at -> set_updated_at()'''
+}
+
+Table receipt_templates {
+  id uuid [pk, default: `gen_random_uuid()`]
+  template_name varchar(100) [not null, unique]
+  template_configuration jsonb [not null, default: '{}']
+  is_default boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    is_default [unique, name: 'uq_receipt_templates_default', note: 'partial index WHERE is_default']
+  }
+
+  Note: '''Layouts for printed vouchers/receipts (one default).
+
+Triggers:
+- trg_receipt_templates_updated_at -> set_updated_at()'''
+}
+
+Table refunds {
+  id uuid [pk, default: `gen_random_uuid()`]
+  payment_id uuid [not null]
+  amount numeric(12,2) [not null]
+  refund_date date [not null]
+  refund_method varchar(20)
+  refund_reason text [not null]
+  approved_by uuid [not null]
+  status varchar(20) [not null, default: 'pending']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    payment_id [name: 'ix_refunds_payment']
+  }
+
+  Note: '''Refunds against a payment (1:N). Total refunds <= payment amount (trigger).
+
+CHECK constraints:
+- ck_refunds_amount: CHECK ((amount > (0)))
+- ck_refunds_status: CHECK (status IN ('pending', 'approved', 'processed', 'rejected'))
+
+Triggers:
+- trg_refunds_total -> check_fee_refund_total()
+- trg_refunds_updated_at -> set_updated_at()'''
+}
+
+Table report_cards {
+  id uuid [pk, default: `gen_random_uuid()`]
+  exam_id uuid [not null]
+  student_id uuid [not null]
+  enrollment_id uuid [not null]
+  total_marks numeric(8,2) [not null]
+  obtained_marks numeric(8,2) [not null]
+  percentage numeric(5,2) [not null]
+  grade varchar(5)
+  position integer
+  attendance_summary jsonb [not null, default: '{}']
+  remarks text
+  file_path text
+  generated_at timestamptz [not null, default: `now()`]
+  generated_by uuid [not null]
+  published_at timestamptz
+  status varchar(20) [not null, default: 'generated']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (exam_id, enrollment_id) [unique, name: 'uq_report_cards']
+    (student_id, generated_at) [name: 'ix_report_cards_student']
+  }
+
+  Note: '''Computed result snapshot per student per exam (deliberately denormalised: a published result must not change if marks are later edited).
+
+CHECK constraints:
+- ck_report_cards_marks: CHECK (((total_marks > (0)) AND (obtained_marks >= (0)) AND (obtained_marks <= total_marks)))
+- ck_report_cards_percentage: CHECK (((percentage >= (0)) AND (percentage <= (100))))
+- ck_report_cards_position: CHECK ((("position" IS NULL) OR ("position" > 0)))
+- ck_report_cards_published: CHECK ((((status) <> 'published') OR (published_at IS NOT NULL)))
+- ck_report_cards_status: CHECK (status IN ('generated', 'reviewed', 'published', 'withheld', 'revoked'))
+
+Triggers:
+- trg_report_cards_updated_at -> set_updated_at()'''
+}
+
+Table retention_rules {
+  id uuid [pk, default: `gen_random_uuid()`]
+  entity_type varchar(60) [not null, unique]
+  retention_period_days integer [not null]
+  action_after_expiry varchar(20) [not null]
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''Retention rules applied by a scheduled job (e.g. gps_logs 90 days, notifications 365 days).
+
+CHECK constraints:
+- ck_retention_rules_action: CHECK (action_after_expiry IN ('delete', 'anonymize', 'archive'))
+- ck_retention_rules_days: CHECK ((retention_period_days > 0))
+
+Triggers:
+- trg_retention_rules_updated_at -> set_updated_at()'''
+}
+
+Table role_permissions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  role_id uuid [not null]
+  permission_id uuid [not null]
+  allowed boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (role_id, permission_id) [unique, name: 'uq_role_permissions']
+    permission_id [name: 'ix_role_permissions_permission']
+  }
+
+  Note: '''Junction roles <-> permissions (M:N).'''
+}
+
+Table roles {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(100) [not null]
+  slug varchar(100) [not null, unique]
+  description text
+  is_system_role boolean [not null, default: false]
+  is_editable boolean [not null, default: true]
+  is_active boolean [not null, default: true]
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''School roles: seeded system roles (school-owner, school-admin, principal, teacher, accountant, parent ...) plus custom roles.
+
+CHECK constraints:
+- ck_roles_slug: CHECK (((slug) ~ '^[a-z0-9_-]+$'))
+
+Triggers:
+- trg_roles_updated_at -> set_updated_at()'''
+}
+
+Table rooms {
+  id uuid [pk, default: `gen_random_uuid()`]
+  branch_id uuid [not null]
+  room_name varchar(50) [not null]
+  room_type varchar(20) [not null, default: 'classroom']
+  capacity smallint [not null]
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (branch_id, room_name) [unique, name: 'uq_rooms_name']
+  }
+
+  Note: '''Physical rooms per branch.
+
+CHECK constraints:
+- ck_rooms_capacity: CHECK ((capacity > 0))
+- ck_rooms_type: CHECK (room_type IN ('classroom', 'lab', 'computer_lab', 'library', 'hall', 'playground', 'other'))
+
+Triggers:
+- trg_rooms_updated_at -> set_updated_at()'''
+}
+
+Table route_stops {
+  id uuid [pk, default: `gen_random_uuid()`]
+  route_id uuid [not null]
+  stop_name varchar(150) [not null]
+  latitude numeric(9,6)
+  longitude numeric(9,6)
+  sequence smallint [not null]
+  pickup_time time
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (id, route_id) [unique, name: 'uq_route_stops_id_route']
+    (route_id, sequence) [unique, name: 'uq_route_stops_sequence']
+  }
+
+  Note: '''Ordered stops of a route.
+
+CHECK constraints:
+- ck_route_stops_coords: CHECK ((((latitude IS NULL) OR ((latitude >= ('-90'::integer)) AND (latitude <= (90)))) AND ((longitude IS NULL) OR ((longitude >= ('-180'::integer)) AND (longitude <= (180))))))'''
+}
+
+Table routes {
+  id uuid [pk, default: `gen_random_uuid()`]
+  branch_id uuid [not null]
+  route_name varchar(100) [not null]
+  description text
+  status varchar(20) [not null, default: 'active']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (branch_id, route_name) [unique, name: 'uq_routes_name']
+  }
+
+  Note: '''Bus routes.
+
+CHECK constraints:
+- ck_routes_status: CHECK (status IN ('active', 'inactive'))
+
+Triggers:
+- trg_routes_updated_at -> set_updated_at()'''
+}
+
+Table salaries {
+  id uuid [pk, default: `gen_random_uuid()`]
+  employee_id uuid [not null]
+  basic_salary numeric(12,2) [not null]
+  allowances numeric(12,2) [not null, default: 0]
+  deductions numeric(12,2) [not null, default: 0]
+  effective_from date [not null]
+  effective_to date
+  reason text
+  changed_by uuid
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (employee_id, effective_from) [unique, name: 'uq_salaries']
+    employee_id [unique, name: 'uq_salaries_open', note: 'partial index WHERE (effective_to IS NULL)']
+  }
+
+  Note: '''Effective-dated salary per employee = salary history. Overlap rejected by trigger. Views employee_salary_history / current_salaries expose the former shapes.
+
+CHECK constraints:
+- ck_salaries_amounts: CHECK (((basic_salary >= (0)) AND (allowances >= (0)) AND (deductions >= (0))))
+- ck_salaries_dates: CHECK (((effective_to IS NULL) OR (effective_to >= effective_from)))
+
+Triggers:
+- trg_salaries_overlap -> check_salary_overlap()'''
+}
+
+Table salary_components {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(100) [not null, unique]
+  component_type varchar(10) [not null]
+  calculation_type varchar(20) [not null]
+  default_amount numeric(12,2) [not null, default: 0]
+  is_taxable boolean [not null, default: true]
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+
+  Note: '''Allowance/deduction catalogue (House Rent, Medical, EOBI, Income Tax ...).
+
+CHECK constraints:
+- ck_salary_components_amount: CHECK ((default_amount >= (0)))
+- ck_salary_components_calc: CHECK (calculation_type IN ('fixed', 'percentage_of_basic', 'per_day', 'manual'))
+- ck_salary_components_type: CHECK (component_type IN ('allowance', 'deduction'))'''
+}
+
+Table salary_items {
+  id uuid [pk, default: `gen_random_uuid()`]
+  employee_id uuid [not null]
+  salary_component_id uuid [not null]
+  amount numeric(12,2) [not null]
+  effective_from date [not null]
+  effective_to date
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (employee_id, salary_component_id, effective_from) [unique, name: 'uq_salary_items']
+    salary_component_id [name: 'ix_salary_items_component']
+  }
+
+  Note: '''Component amounts per employee over time (detail behind salaries totals).
+
+CHECK constraints:
+- ck_salary_items_amount: CHECK ((amount >= (0)))
+- ck_salary_items_dates: CHECK (((effective_to IS NULL) OR (effective_to >= effective_from)))'''
+}
+
+Table salary_payments {
+  id uuid [pk, default: `gen_random_uuid()`]
+  payslip_id uuid [not null]
+  amount numeric(12,2) [not null]
+  payment_date date [not null]
+  payment_method varchar(20) [not null]
+  reference varchar(100)
+  paid_by uuid [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    payslip_id [name: 'ix_salary_payments_item']
+  }
+
+  Note: '''Salary disbursements (1:N per payroll item to allow split payments).
+
+CHECK constraints:
+- ck_salary_payments_amount: CHECK ((amount > (0)))
+- ck_salary_payments_method: CHECK (payment_method IN ('cash', 'bank_transfer', 'cheque', 'online'))'''
+}
+
+Table school {
+  id uuid [pk, default: `gen_random_uuid()`]
+  singleton boolean [not null, unique, default: true]
+  school_name varchar(200) [not null]
+  short_name varchar(50)
+  registration_number varchar(50)
+  school_code varchar(30) [not null, unique, note: 'Should equal master.schools.tenant_code (kept in sync by provisioning, no cross-DB FK).']
+  email varchar(255) [not null]
+  phone varchar(20) [not null]
+  alternate_phone varchar(20)
+  website varchar(255)
+  address text [not null]
+  province varchar(50) [not null]
+  district varchar(80) [not null]
+  city varchar(80) [not null]
+  postal_code varchar(10)
+  country varchar(60) [not null, default: 'Pakistan']
+  timezone varchar(50) [not null, default: 'Asia/Karachi']
+  currency char(3) [not null, default: 'PKR']
+  logo_file_id uuid
+  established_date date
+  status varchar(20) [not null, default: 'active']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''Official identity of THIS school. Exactly one row (singleton column + unique).
+
+CHECK constraints:
+- ck_school_currency: CHECK ((currency ~ '^[A-Z]{3}$'))
+- ck_school_singleton: CHECK (singleton)
+- ck_school_status: CHECK (status IN ('active', 'inactive', 'suspended'))
+
+Triggers:
+- trg_school_updated_at -> set_updated_at()'''
+}
+
+Table sections {
+  id uuid [pk, default: `gen_random_uuid()`]
+  class_id uuid [not null]
+  name varchar(30) [not null]
+  capacity smallint [not null, default: 40]
+  class_teacher_id uuid
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (id, class_id) [unique, name: 'uq_sections_id_class']
+    (class_id, name) [unique, name: 'uq_sections_name']
+    class_teacher_id [name: 'ix_sections_class_teacher']
+  }
+
+  Note: '''Sections of a class (A, B, Blue ...).
+
+CHECK constraints:
+- ck_sections_capacity: CHECK ((capacity > 0))
+
+Triggers:
+- trg_sections_updated_at -> set_updated_at()'''
+}
+
+Table sessions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(30) [not null, unique]
+  start_date date [not null]
+  end_date date [not null]
+  is_current boolean [not null, default: false]
+  status varchar(20) [not null, default: 'planned']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    is_current [unique, name: 'uq_sessions_current', note: 'partial index WHERE is_current']
+  }
+
+  Note: '''Academic years, e.g. 2026-2027. Exactly one may be current.
+
+CHECK constraints:
+- ck_sessions_dates: CHECK ((end_date > start_date))
+- ck_sessions_status: CHECK (status IN ('planned', 'active', 'closed', 'archived'))
+
+Triggers:
+- trg_sessions_updated_at -> set_updated_at()'''
+}
+
+Table settings {
+  id uuid [pk, default: `gen_random_uuid()`]
+  setting_key varchar(100) [not null, unique]
+  setting_value jsonb [not null]
+  category varchar(50) [not null]
+  description text
+  updated_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    category [name: 'ix_settings_category']
+  }
+
+  Note: '''Key/value configuration (admission no. format, invoice numbering, attendance rules ...). attendance_settings is a view over category = attendance.
+
+CHECK constraints:
+- ck_settings_category: CHECK (category IN ('general', 'attendance', 'admission', 'student', 'fees', 'exams', 'results', 'academic', 'calendar', 'parent_app', 'teacher_app', 'notifications', 'payroll', 'library', 'transport', 'security'))
+
+Triggers:
+- trg_settings_updated_at -> set_updated_at()'''
+}
+
+Table staff_attendance {
+  id uuid [pk, default: `gen_random_uuid()`]
+  employee_id uuid [not null]
+  attendance_date date [not null]
+  check_in timestamptz
+  check_out timestamptz
+  status varchar(20) [not null]
+  remarks text
+  marked_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (employee_id, attendance_date) [unique, name: 'uq_staff_attendance']
+    attendance_date [name: 'ix_staff_attendance_date']
+  }
+
+  Note: '''Daily staff attendance; one row per employee per date.
+
+CHECK constraints:
+- ck_staff_attendance_status: CHECK (status IN ('present', 'absent', 'late', 'leave', 'half_day', 'holiday'))
+- ck_staff_attendance_times: CHECK (((check_out IS NULL) OR (check_in IS NULL) OR (check_out >= check_in)))
+
+Triggers:
+- trg_staff_attendance_updated_at -> set_updated_at()'''
+}
+
+Table staff_tasks {
+  id uuid [pk, default: `gen_random_uuid()`]
+  task_type varchar(50) [not null]
+  assigned_to_user_id uuid [not null]
+  assigned_by_user_id uuid [not null]
+  related_teacher_id uuid
+  related_class_id uuid
+  related_section_id uuid
+  related_date date
+  reason text [not null]
+  status varchar(20) [not null, default: 'assigned']
+  start_at timestamptz
+  end_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (assigned_to_user_id, status) [name: 'ix_staff_tasks_assignee']
+    related_date [name: 'ix_staff_tasks_date']
+    (related_teacher_id, related_date) [name: 'ix_staff_tasks_teacher', note: 'partial index WHERE (related_teacher_id IS NOT NULL)']
+  }
+
+  Note: '''Temporary delegation of a task (e.g. admin enters attendance for an absent teacher, substitute teaching).
+
+CHECK constraints:
+- ck_staff_tasks_status: CHECK (status IN ('assigned', 'in_progress', 'completed', 'cancelled', 'expired'))
+- ck_staff_tasks_type: CHECK (task_type IN ('substitute_teaching', 'attendance_entry', 'marks_entry', 'homework_entry', 'invigilation', 'other'))
+- ck_staff_tasks_window: CHECK (((end_at IS NULL) OR (start_at IS NULL) OR (end_at > start_at)))
+
+Triggers:
+- trg_staff_tasks_updated_at -> set_updated_at()'''
+}
+
+Table stock_movements {
+  id uuid [pk, default: `gen_random_uuid()`]
+  item_id uuid [not null]
+  store_id uuid [not null]
+  movement_type varchar(20) [not null]
+  quantity numeric(12,2) [not null]
+  unit_cost numeric(12,2)
+  reference_type varchar(40)
+  reference_id uuid
+  notes text
+  created_by uuid [not null]
+  movement_date timestamptz [not null, default: `now()`]
+
+  indexes {
+    (item_id, store_id, movement_date) [name: 'ix_stock_movements_item']
+    (reference_type, reference_id) [name: 'ix_stock_movements_reference']
+  }
+
+  Note: '''Immutable stock ledger; quantity always positive, direction given by movement_type. Current stock = stock_levels.
+
+CHECK constraints:
+- ck_stock_movements_qty: CHECK ((quantity > (0)))
+- ck_stock_movements_type: CHECK (movement_type IN ('purchase_in', 'issue_out', 'transfer_in', 'transfer_out', 'return_in', 'adjustment_in', 'adjustment_out', 'write_off'))
+
+Triggers:
+- trg_stock_movements_append_only -> prevent_modification()'''
+}
+
+Table stores {
+  id uuid [pk, default: `gen_random_uuid()`]
+  branch_id uuid [not null]
+  name varchar(100) [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (branch_id, name) [unique, name: 'uq_stores_name']
+  }
+
+  Note: '''Stores/storerooms per branch.'''
+}
+
+Table student_documents {
+  id uuid [pk, default: `gen_random_uuid()`]
+  student_id uuid [not null]
+  document_type varchar(50) [not null]
+  file_name varchar(255) [not null]
+  file_path text [not null]
+  uploaded_by uuid
+  verified_by uuid
+  verified_at timestamptz
+  verification_status varchar(20) [not null, default: 'pending']
+  visible_to_parent boolean [not null, default: false]
+  published_by uuid
+  published_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    student_id [name: 'ix_student_documents_parent_visible', note: 'partial index WHERE visible_to_parent']
+    (student_id, document_type) [name: 'ix_student_documents_student']
+  }
+
+  Note: '''Student documents (B-Form copy, certificates, report cards). visible_to_parent/published_* replace the former student_documents_access table (view kept).
+
+CHECK constraints:
+- ck_student_documents_published: CHECK (((NOT visible_to_parent) OR (published_at IS NOT NULL)))
+- ck_student_documents_verification: CHECK (verification_status IN ('pending', 'verified', 'rejected', 'not_required'))
+
+Triggers:
+- trg_student_documents_updated_at -> set_updated_at()'''
+}
+
+Table student_fees {
+  id uuid [pk, default: `gen_random_uuid()`]
+  student_id uuid [not null]
+  enrollment_id uuid [not null]
+  fee_structure_id uuid [not null]
+  assigned_date date [not null, default: `CURRENT_DATE`]
+  effective_from date [not null]
+  effective_to date
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (enrollment_id, fee_structure_id, effective_from) [unique, name: 'uq_student_fees']
+    fee_structure_id [name: 'ix_student_fees_structure']
+    student_id [name: 'ix_student_fees_student']
+  }
+
+  Note: '''Which fee structure applies to which enrollment and when.
+
+CHECK constraints:
+- ck_student_fees_dates: CHECK (((effective_to IS NULL) OR (effective_to >= effective_from)))'''
+}
+
+Table student_profiles {
+  id uuid [pk, default: `gen_random_uuid()`]
+  student_id uuid [not null, unique]
+  address text [not null]
+  province varchar(50)
+  district varchar(80)
+  city varchar(80)
+  postal_code varchar(10)
+  emergency_contact varchar(20) [not null]
+  medical_notes text [note: 'PRIVATE medical data: requires students.medical.view; consider application-level encryption.']
+  allergies text
+  additional_information jsonb [not null, default: '{}']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''Extended student data (1:1).
+
+Triggers:
+- trg_student_profiles_updated_at -> set_updated_at()'''
+}
+
+Table student_status_history {
+  id uuid [pk, default: `gen_random_uuid()`]
+  student_id uuid [not null]
+  old_status varchar(20)
+  new_status varchar(20) [not null]
+  effective_date date [not null]
+  reason text
+  changed_by uuid
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (student_id, effective_date) [name: 'ix_student_status_history_student']
+  }
+
+  Note: '''Every change of students.status (written automatically by trigger).'''
+}
+
+Table student_transport {
+  id uuid [pk, default: `gen_random_uuid()`]
+  student_id uuid [not null]
+  route_id uuid [not null]
+  pickup_stop_id uuid [not null]
+  dropoff_stop_id uuid [not null]
+  vehicle_id uuid
+  start_date date [not null]
+  end_date date
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    route_id [name: 'ix_student_transport_route']
+    vehicle_id [name: 'ix_student_transport_vehicle']
+    student_id [unique, name: 'uq_student_transport_open', note: 'partial index WHERE (end_date IS NULL)']
+  }
+
+  Note: '''Student transport subscriptions over time. Stops must belong to the route (composite FKs).
+
+CHECK constraints:
+- ck_student_transport_dates: CHECK (((end_date IS NULL) OR (end_date >= start_date)))'''
+}
+
+Table students {
+  id uuid [pk, default: `gen_random_uuid()`]
+  admission_no varchar(30) [not null, unique]
+  registration_no varchar(30)
+  first_name varchar(80) [not null]
+  middle_name varchar(80)
+  last_name varchar(80) [note: 'Nullable (changed from spec): many students have single-part names.']
+  full_name varchar(250) [note: 'GENERATED ALWAYS AS (((first_name) || COALESCE((\' \' || (middle_name)), \'\')) || COALESCE((\' \' || (last_name)), \'\')) STORED. Generated from first/middle/last name - never written directly (removes update anomaly).']
+  date_of_birth date [not null]
+  gender varchar(10) [not null]
+  blood_group varchar(3)
+  religion varchar(30)
+  nationality varchar(50) [not null, default: 'Pakistani']
+  b_form_number varchar(15) [note: 'NADRA B-Form (13 digits). PRIVATE: only roles with students.bform.view; exclude from student_list.']
+  photo text
+  admission_date date [not null]
+  previous_school varchar(200)
+  status varchar(20) [not null, default: 'active']
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  indexes {
+    `lower(full_name::text)` [name: 'ix_students_full_name']
+    status [name: 'ix_students_status', note: 'partial index WHERE (deleted_at IS NULL)']
+    b_form_number [unique, name: 'uq_students_bform', note: 'partial index WHERE ((b_form_number IS NOT NULL) AND (deleted_at IS NULL))']
+    registration_no [unique, name: 'uq_students_registration_no', note: 'partial index WHERE (registration_no IS NOT NULL)']
+  }
+
+  Note: '''Student master record (lifecycle: admission -> graduation). Class/section membership lives in enrollments.
+
+CHECK constraints:
+- ck_students_bform: CHECK (((b_form_number IS NULL) OR ((b_form_number) ~ '^[0-9]{5}-?[0-9]{7}-?[0-9]$')))
+- ck_students_blood_group: CHECK (((blood_group IS NULL) OR blood_group IN ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')))
+- ck_students_dates: CHECK ((admission_date >= date_of_birth))
+- ck_students_gender: CHECK (gender IN ('male', 'female', 'other'))
+- ck_students_status: CHECK (status IN ('active', 'withdrawn', 'graduated', 'transferred'))
+
+Triggers:
+- trg_students_status_history -> log_student_status_change()
+- trg_students_updated_at -> set_updated_at()'''
+}
+
+Table subjects {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(100) [not null]
+  subject_code varchar(20) [not null, unique]
+  description text
+  subject_type varchar(20) [not null, default: 'theory']
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''Subject catalogue of the school.
+
+CHECK constraints:
+- ck_subjects_type: CHECK (subject_type IN ('theory', 'practical', 'theory_practical', 'activity', 'optional'))
+
+Triggers:
+- trg_subjects_updated_at -> set_updated_at()'''
+}
+
+Table submission_files {
+  id uuid [pk, default: `gen_random_uuid()`]
+  submission_id uuid [not null]
+  file_name varchar(255) [not null]
+  file_path text [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    submission_id [name: 'ix_submission_files_submission']
+  }
+
+  Note: '''Files uploaded with a submission (1:N).'''
+}
+
+Table submissions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  assignment_id uuid [not null]
+  student_id uuid [not null]
+  submitted_by uuid [note: 'NEW. Parent or teacher user who uploaded on the student\'s behalf.']
+  submitted_at timestamptz
+  submission_text text
+  status varchar(20) [not null, default: 'pending']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (assignment_id, student_id) [unique, name: 'uq_submissions']
+    student_id [name: 'ix_submissions_student']
+  }
+
+  Note: '''A student's submission for an assignment (one per student).
+
+CHECK constraints:
+- ck_submissions_status: CHECK (status IN ('pending', 'submitted', 'late', 'graded', 'returned', 'missing'))
+- ck_submissions_submitted: CHECK ((status IN ('pending', 'missing') OR (submitted_at IS NOT NULL)))
+
+Triggers:
+- trg_submissions_updated_at -> set_updated_at()'''
+}
+
+Table substitutions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  timetable_slot_id uuid [not null]
+  original_teacher_id uuid [not null]
+  substitute_teacher_id uuid [not null]
+  substitution_date date [not null]
+  staff_task_id uuid
+  reason text [not null]
+  assigned_by uuid [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (timetable_slot_id, substitution_date) [unique, name: 'uq_substitutions']
+    (substitute_teacher_id, substitution_date) [name: 'ix_substitutions_substitute']
+    staff_task_id [name: 'ix_substitutions_task', note: 'partial index WHERE (staff_task_id IS NOT NULL)']
+  }
+
+  Note: '''One-day replacement of a teacher for a period.
+
+CHECK constraints:
+- ck_substitutions_distinct: CHECK ((original_teacher_id <> substitute_teacher_id))'''
+}
+
+Table suppliers {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(150) [not null, unique]
+  phone varchar(20)
+  email varchar(255)
+  address text
+  ntn_number varchar(20) [note: 'NEW. FBR National Tax Number (optional).']
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''Vendors.
+
+Triggers:
+- trg_suppliers_updated_at -> set_updated_at()'''
+}
+
+Table syllabus {
+  id uuid [pk, default: `gen_random_uuid()`]
+  class_subject_id uuid [not null]
+  title varchar(200) [not null]
+  description text
+  sequence smallint [not null, default: 1]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (class_subject_id, sequence) [unique, name: 'uq_syllabus_sequence']
+  }
+
+  Note: '''Syllabus units for a class-subject.
+
+Triggers:
+- trg_syllabus_updated_at -> set_updated_at()'''
+}
+
+Table teacher_subjects {
+  id uuid [pk, default: `gen_random_uuid()`]
+  teacher_id uuid [not null]
+  class_subject_id uuid [not null]
+  section_id uuid [not null]
+  session_id uuid [not null]
+  assigned_by uuid
+  start_date date [not null]
+  end_date date
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (teacher_id, class_subject_id, section_id, start_date) [unique, name: 'uq_teacher_subjects']
+    (id, class_subject_id) [unique, name: 'uq_teacher_subjects_id_cs']
+    class_subject_id [name: 'ix_teacher_subjects_class_subject']
+    (section_id, class_subject_id) [name: 'ix_teacher_subjects_section']
+    (teacher_id, session_id) [name: 'ix_teacher_subjects_teacher']
+  }
+
+  Note: '''Which teacher teaches which class-subject in which section. Section/class and session consistency enforced by trigger.
+
+CHECK constraints:
+- ck_teacher_subjects_dates: CHECK (((end_date IS NULL) OR (end_date >= start_date)))
+
+Triggers:
+- trg_teacher_subjects_check -> check_teacher_assignment()
+- trg_teacher_subjects_updated_at -> set_updated_at()'''
+}
+
+Table teachers {
+  id uuid [pk, default: `gen_random_uuid()`]
+  employee_id uuid [not null, unique]
+  qualification varchar(150) [not null]
+  specialization varchar(150)
+  experience_years smallint [not null, default: 0]
+  certification text
+  bio text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''Teaching-specific profile; 1:0..1 with employees.
+
+CHECK constraints:
+- ck_teachers_experience: CHECK (((experience_years >= 0) AND (experience_years <= 70)))
+
+Triggers:
+- trg_teachers_updated_at -> set_updated_at()'''
+}
+
+Table terms {
+  id uuid [pk, default: `gen_random_uuid()`]
+  session_id uuid [not null]
+  name varchar(50) [not null]
+  start_date date [not null]
+  end_date date [not null]
+  sequence smallint [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (session_id, name) [unique, name: 'uq_terms_name']
+    (session_id, sequence) [unique, name: 'uq_terms_sequence']
+  }
+
+  Note: '''Terms within a session (First Term, Mid Term ...).
+
+CHECK constraints:
+- ck_terms_dates: CHECK ((end_date > start_date))
+- ck_terms_sequence: CHECK ((sequence > 0))'''
+}
+
+Table timetable_history {
+  id uuid [pk, default: `gen_random_uuid()`]
+  timetable_slot_id uuid
+  timetable_id uuid [not null]
+  change_type varchar(10) [not null]
+  old_values jsonb
+  new_values jsonb
+  changed_by uuid
+  changed_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    timetable_slot_id [name: 'ix_timetable_history_period', note: 'partial index WHERE (timetable_slot_id IS NOT NULL)']
+    (timetable_id, changed_at) [name: 'ix_timetable_history_timetable']
+  }
+
+  Note: '''History of timetable slot changes. timetable_id added so deleted slots keep their history.
+
+CHECK constraints:
+- ck_timetable_history_type: CHECK (change_type IN ('insert', 'update', 'delete'))'''
+}
+
+Table timetable_slots {
+  id uuid [pk, default: `gen_random_uuid()`]
+  timetable_id uuid [not null]
+  class_subject_id uuid
+  teacher_subject_id uuid
+  room_id uuid
+  period_type varchar(10) [not null, default: 'lesson', note: 'NEW. Breaks/assemblies have no subject or teacher.']
+  day_of_week smallint [not null, note: 'ISO day: 1 = Monday ... 7 = Sunday.']
+  start_time time [not null]
+  end_time time [not null]
+  period_number smallint [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (timetable_id, day_of_week, period_number) [unique, name: 'uq_timetable_slots']
+    (teacher_subject_id, day_of_week) [name: 'ix_timetable_slots_assignment']
+    (room_id, day_of_week) [name: 'ix_timetable_slots_classroom']
+  }
+
+  Note: '''Slots of a timetable. Teacher/classroom/section overlap is rejected by trg_timetable_slots_conflict.
+
+CHECK constraints:
+- ck_timetable_slots_day: CHECK (((day_of_week >= 1) AND (day_of_week <= 7)))
+- ck_timetable_slots_lesson: CHECK ((((period_type) <> 'lesson') OR ((class_subject_id IS NOT NULL) AND (teacher_subject_id IS NOT NULL))))
+- ck_timetable_slots_number: CHECK ((period_number > 0))
+- ck_timetable_slots_time: CHECK ((end_time > start_time))
+- ck_timetable_slots_type: CHECK (period_type IN ('lesson', 'break', 'assembly', 'activity', 'free'))
+
+Triggers:
+- trg_timetable_slots_conflict -> check_timetable_conflict()
+- trg_timetable_slots_log -> log_timetable_change()
+- trg_timetable_slots_updated_at -> set_updated_at()'''
+}
+
+Table timetables {
+  id uuid [pk, default: `gen_random_uuid()`]
+  session_id uuid [not null]
+  branch_id uuid [not null]
+  class_id uuid [not null]
+  section_id uuid [not null]
+  effective_from date [not null]
+  effective_to date
+  status varchar(20) [not null, default: 'draft']
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (section_id, effective_from) [unique, name: 'uq_timetables']
+  }
+
+  Note: '''Versioned weekly timetable of a section (effective date range).
+
+CHECK constraints:
+- ck_timetables_dates: CHECK (((effective_to IS NULL) OR (effective_to >= effective_from)))
+- ck_timetables_status: CHECK (status IN ('draft', 'active', 'archived'))
+
+Triggers:
+- trg_timetables_updated_at -> set_updated_at()'''
+}
+
+Table topics {
+  id uuid [pk, default: `gen_random_uuid()`]
+  syllabus_id uuid [not null]
+  parent_topic_id uuid
+  topic_name varchar(200) [not null]
+  description text
+  sequence smallint [not null, default: 1]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    parent_topic_id [name: 'ix_topics_parent']
+    (syllabus_id, sequence) [name: 'ix_topics_syllabus']
+  }
+
+  Note: '''Topic tree of a syllabus (self-referencing for sub-topics).
+
+CHECK constraints:
+- ck_topics_not_self: CHECK (((parent_topic_id IS NULL) OR (parent_topic_id <> id)))'''
+}
+
+Table transactions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  transaction_number varchar(30) [not null, unique]
+  transaction_type varchar(20) [not null]
+  source_type varchar(40) [not null]
+  source_id uuid [not null]
+  amount numeric(14,2) [not null]
+  transaction_date date [not null]
+  journal_entry_id uuid [note: 'Nullable (changed): recorded first, linked when the journal entry is posted.']
+  status varchar(20) [not null, default: 'recorded']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (source_type, source_id, transaction_type) [unique, name: 'uq_transactions_source']
+    (transaction_date, transaction_type) [name: 'ix_transactions_date']
+    journal_entry_id [name: 'ix_transactions_journal']
+  }
+
+  Note: '''Cash-book style index of every money movement, linked to its journal entry. UNIQUE(source) prevents double posting.
+
+CHECK constraints:
+- ck_transactions_amount: CHECK ((amount > (0)))
+- ck_transactions_status: CHECK (status IN ('recorded', 'posted', 'reversed'))
+- ck_transactions_type: CHECK (transaction_type IN ('fee_collection', 'fee_refund', 'expense', 'payroll', 'adjustment', 'other_income', 'transfer'))'''
+}
+
+Table transfers {
+  id uuid [pk, default: `gen_random_uuid()`]
+  student_id uuid [not null]
+  transfer_type varchar(20) [not null, default: 'internal']
+  from_branch_id uuid [not null]
+  to_branch_id uuid
+  from_enrollment_id uuid [not null]
+  to_enrollment_id uuid
+  destination_school varchar(200)
+  transfer_date date [not null]
+  reason text [not null]
+  status varchar(20) [not null, default: 'requested']
+  approved_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    from_enrollment_id [name: 'ix_transfers_from_enrollment']
+    student_id [name: 'ix_transfers_student']
+  }
+
+  Note: '''Branch-to-branch (internal) or leaving-to-another-school (external) transfers.
+
+CHECK constraints:
+- ck_transfers_approval: CHECK (((status NOT IN ('approved', 'completed')) OR (approved_by IS NOT NULL)))
+- ck_transfers_status: CHECK (status IN ('requested', 'approved', 'rejected', 'completed', 'cancelled'))
+- ck_transfers_target: CHECK (((((transfer_type) = 'internal') AND (to_branch_id IS NOT NULL)) OR (((transfer_type) = 'external') AND (to_branch_id IS NULL) AND (to_enrollment_id IS NULL))))
+- ck_transfers_type: CHECK (transfer_type IN ('internal', 'external'))
+
+Triggers:
+- trg_transfers_updated_at -> set_updated_at()'''
+}
+
+Table user_branches {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  branch_id uuid [not null]
+  access_level varchar(10) [not null, default: 'full']
+  is_default boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, branch_id) [unique, name: 'uq_user_branches']
+    branch_id [name: 'ix_user_branches_branch']
+    user_id [unique, name: 'uq_user_branches_default', note: 'partial index WHERE is_default']
+  }
+
+  Note: '''Branches a user may work in; one default branch per user.
+
+CHECK constraints:
+- ck_user_branches_level: CHECK (access_level IN ('read', 'write', 'full'))'''
+}
+
+Table user_permissions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  permission_id uuid [not null]
+  is_allowed boolean [not null]
+  branch_id uuid
+  reason text
+  granted_by uuid
+  expires_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, permission_id, branch_id) [unique, name: 'uq_user_permissions', note: 'NULLS NOT DISTINCT']
+  }
+
+  Note: '''Per-user grant (is_allowed=true) or deny (false) on top of roles. Deny wins. Optional branch scope and expiry.'''
+}
+
+Table user_preferences {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  app_type varchar(10) [not null]
+  language varchar(10) [not null, default: 'en']
+  theme varchar(10) [not null, default: 'system']
+  notification_settings jsonb [not null, default: '{}']
+  preferences jsonb [not null, default: '{}']
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, app_type) [unique, name: 'uq_user_preferences']
+  }
+
+  Note: '''Per-user, per-app UI preferences.
+
+CHECK constraints:
+- ck_user_preferences_app: CHECK (app_type IN ('admin', 'teacher', 'parent'))
+- ck_user_preferences_theme: CHECK (theme IN ('light', 'dark', 'system'))
+
+Triggers:
+- trg_user_preferences_updated_at -> set_updated_at()'''
+}
+
+Table user_roles {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  role_id uuid [not null]
+  branch_id uuid
+  assigned_by uuid
+  valid_from timestamptz [not null, default: `now()`]
+  valid_until timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, role_id, branch_id) [unique, name: 'uq_user_roles', note: 'NULLS NOT DISTINCT']
+    branch_id [name: 'ix_user_roles_branch']
+    role_id [name: 'ix_user_roles_role']
+  }
+
+  Note: '''Roles held by a user (M:N), optionally scoped to a branch and time window. branch_id NULL = all branches.
+
+CHECK constraints:
+- ck_user_roles_validity: CHECK (((valid_until IS NULL) OR (valid_until > valid_from)))'''
+}
+
+Table users {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(150) [not null]
+  email varchar(255)
+  phone varchar(20) [not null, note: 'Normalised digits (E.164 recommended, e.g. +923001234567). Unique among non-deleted users; primary login for parents.']
+  username varchar(50)
+  password_hash varchar(255) [note: 'Argon2id/bcrypt hash from the application. NULL only while status = pending (invited, OTP login not yet completed).']
+  profile_photo text
+  status varchar(20) [not null, default: 'pending']
+  two_factor_enabled boolean [not null, default: false]
+  failed_login_count smallint [not null, default: 0]
+  locked_until timestamptz
+  email_verified_at timestamptz
+  phone_verified_at timestamptz
+  last_login_at timestamptz
+  password_changed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  indexes {
+    email [unique, name: 'uq_users_email', note: 'partial index WHERE ((email IS NOT NULL) AND (deleted_at IS NULL))']
+    phone [unique, name: 'uq_users_phone', note: 'partial index WHERE (deleted_at IS NULL)']
+    username [unique, name: 'uq_users_username', note: 'partial index WHERE ((username IS NOT NULL) AND (deleted_at IS NULL))']
+  }
+
+  Note: '''Every login identity of this school: staff, teachers and parents. Students do not log in.
+
+CHECK constraints:
+- ck_users_email_lower: CHECK (((email IS NULL) OR ((email) = lower((email)))))
+- ck_users_failed_login: CHECK ((failed_login_count >= 0))
+- ck_users_password: CHECK (((password_hash IS NOT NULL) OR ((status) = 'pending')))
+- ck_users_phone: CHECK (((phone) ~ '^\\+?[0-9]{7,15}$'))
+- ck_users_status: CHECK (status IN ('active', 'inactive', 'suspended', 'pending'))
+- ck_users_username_lower: CHECK (((username IS NULL) OR ((username) = lower((username)))))
+
+Triggers:
+- trg_users_updated_at -> set_updated_at()'''
+}
+
+Table vehicle_maintenance {
+  id uuid [pk, default: `gen_random_uuid()`]
+  vehicle_id uuid [not null]
+  maintenance_date date [not null]
+  description text [not null]
+  amount numeric(12,2) [not null, default: 0]
+  status varchar(20) [not null, default: 'scheduled']
+  expense_id uuid [note: 'NEW. Links the cost to the accounting expense.']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (vehicle_id, maintenance_date) [name: 'ix_vehicle_maintenance_vehicle']
+  }
+
+  Note: '''Service/repair history per vehicle.
+
+CHECK constraints:
+- ck_vehicle_maintenance_amount: CHECK ((amount >= (0)))
+- ck_vehicle_maintenance_status: CHECK (status IN ('scheduled', 'in_progress', 'completed', 'cancelled'))'''
+}
+
+Table vehicles {
+  id uuid [pk, default: `gen_random_uuid()`]
+  branch_id uuid [not null]
+  registration_number varchar(20) [not null, unique]
+  vehicle_type varchar(20) [not null]
+  capacity smallint [not null]
+  model varchar(100)
+  status varchar(20) [not null, default: 'active']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''School transport fleet per branch.
+
+CHECK constraints:
+- ck_vehicles_capacity: CHECK ((capacity > 0))
+- ck_vehicles_status: CHECK (status IN ('active', 'maintenance', 'inactive', 'retired'))
+- ck_vehicles_type: CHECK (vehicle_type IN ('bus', 'coaster', 'van', 'car', 'other'))
+
+Triggers:
+- trg_vehicles_updated_at -> set_updated_at()'''
+}
+
+Table webhooks {
+  id uuid [pk, default: `gen_random_uuid()`]
+  provider varchar(50) [not null]
+  event_id varchar(150) [not null]
+  event_type varchar(100) [not null]
+  payload jsonb [not null]
+  signature_valid boolean
+  processing_status varchar(20) [not null, default: 'received']
+  error_message text
+  received_at timestamptz [not null, default: `now()`]
+  processed_at timestamptz
+
+  indexes {
+    (provider, event_id) [unique, name: 'uq_webhooks']
+    (processing_status, received_at) [name: 'ix_webhooks_pending', note: 'partial index WHERE processing_status IN (\'received\', \'failed\')']
+  }
+
+  Note: '''Inbound callbacks for this school (payment gateways, SMS DLRs). UNIQUE(provider,event_id) = idempotency.
+
+CHECK constraints:
+- ck_webhooks_status: CHECK (processing_status IN ('received', 'processing', 'processed', 'failed', 'ignored'))'''
+}
+
+// ----------------------------------------------------------------- relationships (real FOREIGN KEY constraints)
+Ref fk_accounting_periods_closed_by: accounting_periods.closed_by > users.id [delete: set null, update: no action]
+Ref fk_accounts_parent: accounts.parent_account_id > accounts.id [delete: restrict, update: no action]
+Ref fk_admissions_branch: admissions.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_admissions_class: admissions.(requested_class_id, branch_id) > classes.(id, branch_id) [delete: restrict, update: no action]
+Ref fk_admissions_reviewed_by: admissions.reviewed_by > users.id [delete: set null, update: no action]
+Ref fk_admissions_session: admissions.session_id > sessions.id [delete: restrict, update: no action]
+Ref fk_admissions_student: admissions.student_id > students.id [delete: set null, update: no action]
+Ref fk_announcement_recipients_announcement: announcement_recipients.announcement_id > announcements.id [delete: cascade, update: no action]
+Ref fk_announcement_recipients_user: announcement_recipients.user_id > users.id [delete: cascade, update: no action]
+Ref fk_announcements_branch: announcements.branch_id > branches.id [delete: cascade, update: no action]
+Ref fk_announcements_created_by: announcements.created_by > users.id [delete: restrict, update: no action]
+Ref fk_announcements_session: announcements.session_id > sessions.id [delete: set null, update: no action]
+Ref fk_app_features_updated_by: app_features.updated_by > users.id [delete: set null, update: no action]
+Ref fk_app_settings_updated_by: app_settings.updated_by > users.id [delete: set null, update: no action]
+Ref fk_appraisals_employee: appraisals.employee_id > employees.id [delete: cascade, update: no action]
+Ref fk_appraisals_reviewer: appraisals.reviewer_id > users.id [delete: restrict, update: no action]
+Ref fk_asset_assignments_asset: asset_assignments.asset_id > assets.id [delete: restrict, update: no action]
+Ref fk_asset_assignments_assigned_by: asset_assignments.assigned_by > users.id [delete: set null, update: no action]
+Ref fk_asset_assignments_employee: asset_assignments.employee_id > employees.id [delete: restrict, update: no action]
+Ref fk_assets_branch: assets.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_assets_category: assets.category_id > item_categories.id [delete: restrict, update: no action]
+Ref fk_assignments_homework: assignments.homework_id > homework.id [delete: cascade, update: no action]
+Ref fk_attendance_enrollment: attendance.(enrollment_id, student_id) > enrollments.(id, student_id) [delete: restrict, update: no action]
+Ref fk_attendance_marked_by: attendance.marked_by > users.id [delete: restrict, update: no action]
+Ref fk_attendance_session: attendance.(attendance_sheet_id, attendance_date) > attendance_sheets.(id, attendance_date) [delete: cascade, update: no action]
+Ref fk_attendance_student: attendance.student_id > students.id [delete: restrict, update: no action]
+Ref fk_attendance_corrections_approved_by: attendance_corrections.approved_by > users.id [delete: set null, update: no action]
+Ref fk_attendance_corrections_attendance: attendance_corrections.attendance_id > attendance.id [delete: cascade, update: no action]
+Ref fk_attendance_corrections_requested_by: attendance_corrections.requested_by > users.id [delete: restrict, update: no action]
+Ref fk_attendance_periods_class: attendance_periods.class_id > classes.id [delete: cascade, update: no action]
+Ref fk_attendance_periods_section: attendance_periods.(section_id, class_id) > sections.(id, class_id) [delete: cascade, update: no action]
+Ref fk_attendance_sheets_branch: attendance_sheets.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_attendance_sheets_class: attendance_sheets.(class_id, branch_id) > classes.(id, branch_id) [delete: restrict, update: no action]
+Ref fk_attendance_sheets_marked_by: attendance_sheets.marked_by > users.id [delete: restrict, update: no action]
+Ref fk_attendance_sheets_section: attendance_sheets.(section_id, class_id) > sections.(id, class_id) [delete: restrict, update: no action]
+Ref fk_attendance_sheets_session: attendance_sheets.session_id > sessions.id [delete: restrict, update: no action]
+Ref fk_audit_logs_user: audit_logs.user_id > users.id [delete: restrict, update: no action]
+Ref fk_book_copies_book: book_copies.book_id > books.id [delete: restrict, update: no action]
+Ref fk_book_copies_branch: book_copies.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_book_loans_copy: book_loans.book_copy_id > book_copies.id [delete: restrict, update: no action]
+Ref fk_book_loans_employee: book_loans.employee_id > employees.id [delete: restrict, update: no action]
+Ref fk_book_loans_issued_by: book_loans.issued_by > users.id [delete: restrict, update: no action]
+Ref fk_book_loans_student: book_loans.student_id > students.id [delete: restrict, update: no action]
+Ref fk_book_returns_issue: book_returns.book_loan_id - book_loans.id [delete: restrict, update: no action]
+Ref fk_book_returns_returned_by: book_returns.returned_by > users.id [delete: restrict, update: no action]
+Ref fk_books_category: books.category_id > book_categories.id [delete: set null, update: no action]
+Ref fk_branches_branch_head: branches.branch_head_id > employees.id [delete: set null, update: no action]
+Ref fk_branding_updated_by: branding.updated_by > users.id [delete: set null, update: no action]
+Ref fk_calendar_events_branch: calendar_events.branch_id > branches.id [delete: cascade, update: no action]
+Ref fk_calendar_events_created_by: calendar_events.created_by > users.id [delete: set null, update: no action]
+Ref fk_calendar_events_session: calendar_events.session_id > sessions.id [delete: cascade, update: no action]
+Ref fk_class_subjects_class: class_subjects.class_id > classes.id [delete: restrict, update: no action]
+Ref fk_class_subjects_session: class_subjects.session_id > sessions.id [delete: restrict, update: no action]
+Ref fk_class_subjects_subject: class_subjects.subject_id > subjects.id [delete: restrict, update: no action]
+Ref fk_classes_branch: classes.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_consents_user: consents.user_id > users.id [delete: cascade, update: no action]
+Ref fk_conversation_members_thread: conversation_members.conversation_id > conversations.id [delete: cascade, update: no action]
+Ref fk_conversation_members_user: conversation_members.user_id > users.id [delete: cascade, update: no action]
+Ref fk_conversations_created_by: conversations.created_by > users.id [delete: restrict, update: no action]
+Ref fk_conversations_student: conversations.student_id > students.id [delete: set null, update: no action]
+Ref fk_delegated_actions_performed_by: delegated_actions.performed_by > users.id [delete: restrict, update: no action]
+Ref fk_delegated_actions_performed_for: delegated_actions.performed_for > users.id [delete: restrict, update: no action]
+Ref fk_delegated_actions_task: delegated_actions.staff_task_id > staff_tasks.id [delete: set null, update: no action]
+Ref fk_delivery_logs_notification: delivery_logs.notification_id > notifications.id [delete: set null, update: no action]
+Ref fk_delivery_logs_user: delivery_logs.user_id > users.id [delete: cascade, update: no action]
+Ref fk_departments_branch: departments.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_devices_user: devices.user_id > users.id [delete: cascade, update: no action]
+Ref fk_discounts_approved_by: discounts.approved_by > users.id [delete: restrict, update: no action]
+Ref fk_discounts_category: discounts.fee_head_id > fee_heads.id [delete: restrict, update: no action]
+Ref fk_discounts_student: discounts.student_id > students.id [delete: cascade, update: no action]
+Ref fk_drivers_employee: drivers.employee_id - employees.id [delete: restrict, update: no action]
+Ref fk_emergency_contacts_employee: emergency_contacts.employee_id > employees.id [delete: cascade, update: no action]
+Ref fk_employee_documents_employee: employee_documents.employee_id > employees.id [delete: cascade, update: no action]
+Ref fk_employee_documents_uploaded_by: employee_documents.uploaded_by > users.id [delete: set null, update: no action]
+Ref fk_employee_documents_verified_by: employee_documents.verified_by > users.id [delete: set null, update: no action]
+Ref fk_employees_branch: employees.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_employees_department: employees.department_id > departments.id [delete: set null, update: no action]
+Ref fk_employees_reporting_manager: employees.reporting_manager_id > employees.id [delete: set null, update: no action]
+Ref fk_employees_user: employees.user_id - users.id [delete: restrict, update: no action]
+Ref fk_enrollments_branch: enrollments.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_enrollments_class: enrollments.(class_id, branch_id) > classes.(id, branch_id) [delete: restrict, update: no action]
+Ref fk_enrollments_created_by: enrollments.created_by > users.id [delete: set null, update: no action]
+Ref fk_enrollments_section: enrollments.(section_id, class_id) > sections.(id, class_id) [delete: restrict, update: no action]
+Ref fk_enrollments_session: enrollments.session_id > sessions.id [delete: restrict, update: no action]
+Ref fk_enrollments_student: enrollments.student_id > students.id [delete: restrict, update: no action]
+Ref fk_exam_classes_class: exam_classes.class_id > classes.id [delete: restrict, update: no action]
+Ref fk_exam_classes_exam: exam_classes.exam_id > exams.id [delete: cascade, update: no action]
+Ref fk_exam_classes_section: exam_classes.(section_id, class_id) > sections.(id, class_id) [delete: restrict, update: no action]
+Ref fk_exam_papers_class_subject: exam_papers.class_subject_id > class_subjects.id [delete: restrict, update: no action]
+Ref fk_exam_papers_exam: exam_papers.exam_id > exams.id [delete: cascade, update: no action]
+Ref fk_exam_registrations_enrollment: exam_registrations.(enrollment_id, student_id) > enrollments.(id, student_id) [delete: restrict, update: no action]
+Ref fk_exam_registrations_exam: exam_registrations.exam_id > exams.id [delete: cascade, update: no action]
+Ref fk_exam_registrations_student: exam_registrations.student_id > students.id [delete: restrict, update: no action]
+Ref fk_exam_schedules_exam_subject: exam_schedules.exam_paper_id > exam_papers.id [delete: cascade, update: no action]
+Ref fk_exam_schedules_invigilator: exam_schedules.invigilator_id > employees.id [delete: set null, update: no action]
+Ref fk_exam_schedules_room: exam_schedules.room_id > rooms.id [delete: set null, update: no action]
+Ref fk_exam_schedules_section: exam_schedules.section_id > sections.id [delete: cascade, update: no action]
+Ref fk_exams_created_by: exams.created_by > users.id [delete: restrict, update: no action]
+Ref fk_exams_grading_scale: exams.grading_scale_id > grading_scales.id [delete: restrict, update: no action]
+Ref fk_exams_session: exams.session_id > sessions.id [delete: restrict, update: no action]
+Ref fk_exams_term: exams.term_id > terms.id [delete: restrict, update: no action]
+Ref fk_expense_categories_account: expense_categories.account_id > accounts.id [delete: set null, update: no action]
+Ref fk_expenses_approved_by: expenses.approved_by > users.id [delete: restrict, update: no action]
+Ref fk_expenses_branch: expenses.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_expenses_category: expenses.category_id > expense_categories.id [delete: restrict, update: no action]
+Ref fk_expenses_recorded_by: expenses.recorded_by > users.id [delete: restrict, update: no action]
+Ref fk_exports_requested_by: exports.requested_by > users.id [delete: restrict, update: no action]
+Ref fk_fee_heads_account: fee_heads.account_id > accounts.id [delete: set null, update: no action]
+Ref fk_fee_items_category: fee_items.fee_head_id > fee_heads.id [delete: restrict, update: no action]
+Ref fk_fee_items_structure: fee_items.fee_structure_id > fee_structures.id [delete: cascade, update: no action]
+Ref fk_fee_structures_branch: fee_structures.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_fee_structures_class: fee_structures.class_id > classes.id [delete: restrict, update: no action]
+Ref fk_fee_structures_session: fee_structures.session_id > sessions.id [delete: restrict, update: no action]
+Ref fk_files_uploaded_by: files.uploaded_by > users.id [delete: set null, update: no action]
+Ref fk_gps_logs_vehicle: gps_logs.vehicle_id > vehicles.id [delete: cascade, update: no action]
+Ref fk_grade_bands_scale: grade_bands.grading_scale_id > grading_scales.id [delete: cascade, update: no action]
+Ref fk_grades_graded_by: grades.graded_by > users.id [delete: restrict, update: no action]
+Ref fk_grades_submission: grades.submission_id - submissions.id [delete: cascade, update: no action]
+Ref fk_grading_scales_session: grading_scales.session_id > sessions.id [delete: restrict, update: no action]
+Ref fk_guardians_approved_by: guardians.approved_by > users.id [delete: set null, update: no action]
+Ref fk_guardians_parent: guardians.parent_id > parents.id [delete: cascade, update: no action]
+Ref fk_guardians_student: guardians.student_id > students.id [delete: cascade, update: no action]
+Ref fk_holidays_branch: holidays.branch_id > branches.id [delete: cascade, update: no action]
+Ref fk_homework_assignment: homework.teacher_subject_id > teacher_subjects.id [delete: restrict, update: no action]
+Ref fk_homework_created_by: homework.created_by > users.id [delete: restrict, update: no action]
+Ref fk_homework_files_homework: homework_files.homework_id > homework.id [delete: cascade, update: no action]
+Ref fk_homework_files_uploaded_by: homework_files.uploaded_by > users.id [delete: set null, update: no action]
+Ref fk_integrations_configured_by: integrations.configured_by > users.id [delete: set null, update: no action]
+Ref fk_invoice_adjustments_approved_by: invoice_adjustments.approved_by > users.id [delete: restrict, update: no action]
+Ref fk_invoice_adjustments_invoice: invoice_adjustments.invoice_id > invoices.id [delete: restrict, update: no action]
+Ref fk_invoice_items_category: invoice_items.fee_head_id > fee_heads.id [delete: restrict, update: no action]
+Ref fk_invoice_items_invoice: invoice_items.invoice_id > invoices.id [delete: cascade, update: no action]
+Ref fk_invoices_branch: invoices.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_invoices_enrollment: invoices.(enrollment_id, student_id) > enrollments.(id, student_id) [delete: restrict, update: no action]
+Ref fk_invoices_generated_by: invoices.generated_by > users.id [delete: restrict, update: no action]
+Ref fk_invoices_student: invoices.student_id > students.id [delete: restrict, update: no action]
+Ref fk_items_category: items.category_id > item_categories.id [delete: restrict, update: no action]
+Ref fk_journal_entries_created_by: journal_entries.created_by > users.id [delete: restrict, update: no action]
+Ref fk_journal_entries_period: journal_entries.accounting_period_id > accounting_periods.id [delete: restrict, update: no action]
+Ref fk_journal_entries_posted_by: journal_entries.posted_by > users.id [delete: restrict, update: no action]
+Ref fk_journal_entries_reversal: journal_entries.reversal_of_id > journal_entries.id [delete: restrict, update: no action]
+Ref fk_journal_lines_account: journal_lines.account_id > accounts.id [delete: restrict, update: no action]
+Ref fk_journal_lines_branch: journal_lines.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_journal_lines_entry: journal_lines.journal_entry_id > journal_entries.id [delete: cascade, update: no action]
+Ref fk_leave_balances_employee: leave_balances.employee_id > employees.id [delete: cascade, update: no action]
+Ref fk_leave_balances_type: leave_balances.leave_type_id > leave_types.id [delete: restrict, update: no action]
+Ref fk_leave_requests_guardian: leave_requests.(student_id, parent_id) > guardians.(student_id, parent_id) [delete: cascade, update: no action]
+Ref fk_leave_requests_parent: leave_requests.parent_id > parents.id [delete: cascade, update: no action]
+Ref fk_leave_requests_reviewed_by: leave_requests.reviewed_by > users.id [delete: set null, update: no action]
+Ref fk_leave_requests_student: leave_requests.student_id > students.id [delete: cascade, update: no action]
+Ref fk_leaves_approved_by: leaves.approved_by > users.id [delete: set null, update: no action]
+Ref fk_leaves_employee: leaves.employee_id > employees.id [delete: cascade, update: no action]
+Ref fk_leaves_type: leaves.leave_type_id > leave_types.id [delete: restrict, update: no action]
+Ref fk_lesson_plans_assignment: lesson_plans.teacher_subject_id > teacher_subjects.id [delete: cascade, update: no action]
+Ref fk_lesson_plans_created_by: lesson_plans.created_by > users.id [delete: restrict, update: no action]
+Ref fk_lesson_plans_topic: lesson_plans.topic_id > topics.id [delete: set null, update: no action]
+Ref fk_login_sessions_device: login_sessions.device_id > devices.id [delete: set null, update: no action]
+Ref fk_login_sessions_user: login_sessions.user_id > users.id [delete: cascade, update: no action]
+Ref fk_marks_approved_by: marks.approved_by > users.id [delete: set null, update: no action]
+Ref fk_marks_enrollment: marks.(enrollment_id, student_id) > enrollments.(id, student_id) [delete: restrict, update: no action]
+Ref fk_marks_entered_by: marks.entered_by > users.id [delete: restrict, update: no action]
+Ref fk_marks_exam_subject: marks.exam_paper_id > exam_papers.id [delete: cascade, update: no action]
+Ref fk_marks_student: marks.student_id > students.id [delete: restrict, update: no action]
+Ref fk_messages_sender: messages.sender_id > users.id [delete: restrict, update: no action]
+Ref fk_messages_thread: messages.conversation_id > conversations.id [delete: cascade, update: no action]
+Ref fk_notification_preferences_user: notification_preferences.user_id > users.id [delete: cascade, update: no action]
+Ref fk_notifications_user: notifications.user_id > users.id [delete: cascade, update: no action]
+Ref fk_online_payments_invoice: online_payments.invoice_id > invoices.id [delete: set null, update: no action]
+Ref fk_online_payments_payment: online_payments.payment_id > payments.id [delete: set null, update: no action]
+Ref fk_otp_codes_user: otp_codes.user_id > users.id [delete: cascade, update: no action]
+Ref fk_parents_user: parents.user_id - users.id [delete: restrict, update: no action]
+Ref fk_payment_allocations_invoice: payment_allocations.invoice_id > invoices.id [delete: restrict, update: no action]
+Ref fk_payment_allocations_payment: payment_allocations.payment_id > payments.id [delete: restrict, update: no action]
+Ref fk_payment_reminders_invoice: payment_reminders.invoice_id > invoices.id [delete: cascade, update: no action]
+Ref fk_payments_collected_by: payments.collected_by > users.id [delete: restrict, update: no action]
+Ref fk_payments_parent: payments.paid_by_parent_id > parents.id [delete: set null, update: no action]
+Ref fk_payments_student: payments.student_id > students.id [delete: restrict, update: no action]
+Ref fk_payroll_runs_approved_by: payroll_runs.approved_by > users.id [delete: restrict, update: no action]
+Ref fk_payroll_runs_branch: payroll_runs.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_payroll_runs_generated_by: payroll_runs.generated_by > users.id [delete: restrict, update: no action]
+Ref fk_payslip_adjustments_created_by: payslip_adjustments.created_by > users.id [delete: set null, update: no action]
+Ref fk_payslip_adjustments_item: payslip_adjustments.payslip_id > payslips.id [delete: cascade, update: no action]
+Ref fk_payslip_files_item: payslip_files.payslip_id > payslips.id [delete: cascade, update: no action]
+Ref fk_payslips_employee: payslips.employee_id > employees.id [delete: restrict, update: no action]
+Ref fk_payslips_run: payslips.payroll_run_id > payroll_runs.id [delete: cascade, update: no action]
+Ref fk_period_attendance_attendance: period_attendance.attendance_id > attendance.id [delete: cascade, update: no action]
+Ref fk_period_attendance_marked_by: period_attendance.marked_by > users.id [delete: restrict, update: no action]
+Ref fk_period_attendance_period: period_attendance.attendance_period_id > attendance_periods.id [delete: restrict, update: no action]
+Ref fk_promotions_new: promotions.(new_enrollment_id, student_id) > enrollments.(id, student_id) [delete: restrict, update: no action]
+Ref fk_promotions_old: promotions.(old_enrollment_id, student_id) > enrollments.(id, student_id) [delete: restrict, update: no action]
+Ref fk_promotions_promoted_by: promotions.promoted_by > users.id [delete: restrict, update: no action]
+Ref fk_promotions_student: promotions.student_id > students.id [delete: restrict, update: no action]
+Ref fk_published_results_class: published_results.class_id > classes.id [delete: restrict, update: no action]
+Ref fk_published_results_exam: published_results.exam_id > exams.id [delete: restrict, update: no action]
+Ref fk_published_results_published_by: published_results.published_by > users.id [delete: restrict, update: no action]
+Ref fk_published_results_section: published_results.(section_id, class_id) > sections.(id, class_id) [delete: restrict, update: no action]
+Ref fk_purchase_order_items_item: purchase_order_items.item_id > items.id [delete: restrict, update: no action]
+Ref fk_purchase_order_items_order: purchase_order_items.purchase_order_id > purchase_orders.id [delete: cascade, update: no action]
+Ref fk_purchase_orders_approved_by: purchase_orders.approved_by > users.id [delete: set null, update: no action]
+Ref fk_purchase_orders_branch: purchase_orders.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_purchase_orders_created_by: purchase_orders.created_by > users.id [delete: set null, update: no action]
+Ref fk_purchase_orders_supplier: purchase_orders.supplier_id > suppliers.id [delete: restrict, update: no action]
+Ref fk_refunds_approved_by: refunds.approved_by > users.id [delete: restrict, update: no action]
+Ref fk_refunds_payment: refunds.payment_id > payments.id [delete: restrict, update: no action]
+Ref fk_report_cards_enrollment: report_cards.(enrollment_id, student_id) > enrollments.(id, student_id) [delete: restrict, update: no action]
+Ref fk_report_cards_exam: report_cards.exam_id > exams.id [delete: restrict, update: no action]
+Ref fk_report_cards_generated_by: report_cards.generated_by > users.id [delete: restrict, update: no action]
+Ref fk_report_cards_student: report_cards.student_id > students.id [delete: restrict, update: no action]
+Ref fk_role_permissions_permission: role_permissions.permission_id > permissions.id [delete: cascade, update: no action]
+Ref fk_role_permissions_role: role_permissions.role_id > roles.id [delete: cascade, update: no action]
+Ref fk_roles_created_by: roles.created_by > users.id [delete: set null, update: no action]
+Ref fk_rooms_branch: rooms.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_route_stops_route: route_stops.route_id > routes.id [delete: cascade, update: no action]
+Ref fk_routes_branch: routes.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_salaries_changed_by: salaries.changed_by > users.id [delete: set null, update: no action]
+Ref fk_salaries_employee: salaries.employee_id > employees.id [delete: restrict, update: no action]
+Ref fk_salary_items_component: salary_items.salary_component_id > salary_components.id [delete: restrict, update: no action]
+Ref fk_salary_items_employee: salary_items.employee_id > employees.id [delete: cascade, update: no action]
+Ref fk_salary_payments_item: salary_payments.payslip_id > payslips.id [delete: restrict, update: no action]
+Ref fk_salary_payments_paid_by: salary_payments.paid_by > users.id [delete: restrict, update: no action]
+Ref fk_school_logo: school.logo_file_id > files.id [delete: set null, update: no action]
+Ref fk_sections_class: sections.class_id > classes.id [delete: restrict, update: no action]
+Ref fk_sections_class_teacher: sections.class_teacher_id > employees.id [delete: set null, update: no action]
+Ref fk_settings_updated_by: settings.updated_by > users.id [delete: set null, update: no action]
+Ref fk_staff_attendance_employee: staff_attendance.employee_id > employees.id [delete: cascade, update: no action]
+Ref fk_staff_attendance_marked_by: staff_attendance.marked_by > users.id [delete: set null, update: no action]
+Ref fk_staff_tasks_assigned_by: staff_tasks.assigned_by_user_id > users.id [delete: restrict, update: no action]
+Ref fk_staff_tasks_assigned_to: staff_tasks.assigned_to_user_id > users.id [delete: restrict, update: no action]
+Ref fk_staff_tasks_class: staff_tasks.related_class_id > classes.id [delete: set null, update: no action]
+Ref fk_staff_tasks_section: staff_tasks.related_section_id > sections.id [delete: set null, update: no action]
+Ref fk_staff_tasks_teacher: staff_tasks.related_teacher_id > employees.id [delete: set null, update: no action]
+Ref fk_stock_movements_created_by: stock_movements.created_by > users.id [delete: restrict, update: no action]
+Ref fk_stock_movements_item: stock_movements.item_id > items.id [delete: restrict, update: no action]
+Ref fk_stock_movements_location: stock_movements.store_id > stores.id [delete: restrict, update: no action]
+Ref fk_stores_branch: stores.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_student_documents_published_by: student_documents.published_by > users.id [delete: set null, update: no action]
+Ref fk_student_documents_student: student_documents.student_id > students.id [delete: cascade, update: no action]
+Ref fk_student_documents_uploaded_by: student_documents.uploaded_by > users.id [delete: set null, update: no action]
+Ref fk_student_documents_verified_by: student_documents.verified_by > users.id [delete: set null, update: no action]
+Ref fk_student_fees_enrollment: student_fees.(enrollment_id, student_id) > enrollments.(id, student_id) [delete: restrict, update: no action]
+Ref fk_student_fees_structure: student_fees.fee_structure_id > fee_structures.id [delete: restrict, update: no action]
+Ref fk_student_fees_student: student_fees.student_id > students.id [delete: restrict, update: no action]
+Ref fk_student_profiles_student: student_profiles.student_id - students.id [delete: cascade, update: no action]
+Ref fk_student_status_history_changed_by: student_status_history.changed_by > users.id [delete: set null, update: no action]
+Ref fk_student_status_history_student: student_status_history.student_id > students.id [delete: cascade, update: no action]
+Ref fk_student_transport_dropoff: student_transport.(dropoff_stop_id, route_id) > route_stops.(id, route_id) [delete: restrict, update: no action]
+Ref fk_student_transport_pickup: student_transport.(pickup_stop_id, route_id) > route_stops.(id, route_id) [delete: restrict, update: no action]
+Ref fk_student_transport_route: student_transport.route_id > routes.id [delete: restrict, update: no action]
+Ref fk_student_transport_student: student_transport.student_id > students.id [delete: cascade, update: no action]
+Ref fk_student_transport_vehicle: student_transport.vehicle_id > vehicles.id [delete: set null, update: no action]
+Ref fk_students_created_by: students.created_by > users.id [delete: set null, update: no action]
+Ref fk_submission_files_submission: submission_files.submission_id > submissions.id [delete: cascade, update: no action]
+Ref fk_submissions_assignment: submissions.assignment_id > assignments.id [delete: cascade, update: no action]
+Ref fk_submissions_student: submissions.student_id > students.id [delete: restrict, update: no action]
+Ref fk_submissions_submitted_by: submissions.submitted_by > users.id [delete: set null, update: no action]
+Ref fk_substitutions_assigned_by: substitutions.assigned_by > users.id [delete: restrict, update: no action]
+Ref fk_substitutions_original: substitutions.original_teacher_id > employees.id [delete: restrict, update: no action]
+Ref fk_substitutions_period: substitutions.timetable_slot_id > timetable_slots.id [delete: cascade, update: no action]
+Ref fk_substitutions_substitute: substitutions.substitute_teacher_id > employees.id [delete: restrict, update: no action]
+Ref fk_substitutions_task: substitutions.staff_task_id > staff_tasks.id [delete: set null, update: no action]
+Ref fk_syllabus_class_subject: syllabus.class_subject_id > class_subjects.id [delete: cascade, update: no action]
+Ref fk_teacher_subjects_assigned_by: teacher_subjects.assigned_by > users.id [delete: set null, update: no action]
+Ref fk_teacher_subjects_class_subject: teacher_subjects.class_subject_id > class_subjects.id [delete: restrict, update: no action]
+Ref fk_teacher_subjects_section: teacher_subjects.section_id > sections.id [delete: restrict, update: no action]
+Ref fk_teacher_subjects_session: teacher_subjects.session_id > sessions.id [delete: restrict, update: no action]
+Ref fk_teacher_subjects_teacher: teacher_subjects.teacher_id > employees.id [delete: restrict, update: no action]
+Ref fk_teachers_employee: teachers.employee_id - employees.id [delete: cascade, update: no action]
+Ref fk_terms_session: terms.session_id > sessions.id [delete: cascade, update: no action]
+Ref fk_timetable_history_changed_by: timetable_history.changed_by > users.id [delete: set null, update: no action]
+Ref fk_timetable_history_period: timetable_history.timetable_slot_id > timetable_slots.id [delete: set null, update: no action]
+Ref fk_timetable_history_timetable: timetable_history.timetable_id > timetables.id [delete: cascade, update: no action]
+Ref fk_timetable_slots_assignment: timetable_slots.(teacher_subject_id, class_subject_id) > teacher_subjects.(id, class_subject_id) [delete: restrict, update: no action]
+Ref fk_timetable_slots_class_subject: timetable_slots.class_subject_id > class_subjects.id [delete: restrict, update: no action]
+Ref fk_timetable_slots_classroom: timetable_slots.room_id > rooms.id [delete: set null, update: no action]
+Ref fk_timetable_slots_timetable: timetable_slots.timetable_id > timetables.id [delete: cascade, update: no action]
+Ref fk_timetables_branch: timetables.branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_timetables_class: timetables.(class_id, branch_id) > classes.(id, branch_id) [delete: restrict, update: no action]
+Ref fk_timetables_created_by: timetables.created_by > users.id [delete: set null, update: no action]
+Ref fk_timetables_section: timetables.(section_id, class_id) > sections.(id, class_id) [delete: restrict, update: no action]
+Ref fk_timetables_session: timetables.session_id > sessions.id [delete: restrict, update: no action]
+Ref fk_topics_parent: topics.parent_topic_id > topics.id [delete: cascade, update: no action]
+Ref fk_topics_syllabus: topics.syllabus_id > syllabus.id [delete: cascade, update: no action]
+Ref fk_transactions_journal: transactions.journal_entry_id > journal_entries.id [delete: restrict, update: no action]
+Ref fk_transfers_approved_by: transfers.approved_by > users.id [delete: set null, update: no action]
+Ref fk_transfers_from_branch: transfers.from_branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_transfers_from_enrollment: transfers.(from_enrollment_id, student_id) > enrollments.(id, student_id) [delete: restrict, update: no action]
+Ref fk_transfers_student: transfers.student_id > students.id [delete: restrict, update: no action]
+Ref fk_transfers_to_branch: transfers.to_branch_id > branches.id [delete: restrict, update: no action]
+Ref fk_transfers_to_enrollment: transfers.(to_enrollment_id, student_id) > enrollments.(id, student_id) [delete: restrict, update: no action]
+Ref fk_user_branches_branch: user_branches.branch_id > branches.id [delete: cascade, update: no action]
+Ref fk_user_branches_user: user_branches.user_id > users.id [delete: cascade, update: no action]
+Ref fk_user_permissions_branch: user_permissions.branch_id > branches.id [delete: cascade, update: no action]
+Ref fk_user_permissions_granted_by: user_permissions.granted_by > users.id [delete: set null, update: no action]
+Ref fk_user_permissions_permission: user_permissions.permission_id > permissions.id [delete: cascade, update: no action]
+Ref fk_user_permissions_user: user_permissions.user_id > users.id [delete: cascade, update: no action]
+Ref fk_user_preferences_user: user_preferences.user_id > users.id [delete: cascade, update: no action]
+Ref fk_user_roles_assigned_by: user_roles.assigned_by > users.id [delete: set null, update: no action]
+Ref fk_user_roles_branch: user_roles.branch_id > branches.id [delete: cascade, update: no action]
+Ref fk_user_roles_role: user_roles.role_id > roles.id [delete: restrict, update: no action]
+Ref fk_user_roles_user: user_roles.user_id > users.id [delete: cascade, update: no action]
+Ref fk_vehicle_maintenance_expense: vehicle_maintenance.expense_id > expenses.id [delete: set null, update: no action]
+Ref fk_vehicle_maintenance_vehicle: vehicle_maintenance.vehicle_id > vehicles.id [delete: cascade, update: no action]
+Ref fk_vehicles_branch: vehicles.branch_id > branches.id [delete: restrict, update: no action]
+
+TableGroup schema_versioning {
+  migrations
+}
+
+TableGroup users {
+  users
+  files
+}
+
+TableGroup school_profile_branding_settings_branches {
+  school
+  branding
+  app_settings
+  settings
+  app_features
+  branches
+  departments
+}
+
+TableGroup roles_permissions_access {
+  roles
+  permissions
+  role_permissions
+  user_roles
+  user_permissions
+  user_branches
+  devices
+  login_sessions
+  otp_codes
+}
+
+TableGroup employees {
+  employees
+  teachers
+  employee_documents
+  leave_types
+  leaves
+  staff_attendance
+  appraisals
+  emergency_contacts
+}
+
+TableGroup academics {
+  sessions
+  terms
+  classes
+  sections
+  subjects
+  class_subjects
+  teacher_subjects
+  calendar_events
+  holidays
+  syllabus
+  topics
+  lesson_plans
+}
+
+TableGroup students_and_parents {
+  students
+  student_profiles
+  parents
+  guardians
+  admissions
+  enrollments
+  promotions
+  transfers
+  student_status_history
+  student_documents
+}
+
+TableGroup staff_task_delegation {
+  staff_tasks
+  delegated_actions
+}
+
+TableGroup attendance {
+  attendance_sheets
+  attendance
+  attendance_periods
+  period_attendance
+  attendance_corrections
+}
+
+TableGroup timetable {
+  rooms
+  timetables
+  timetable_slots
+  substitutions
+  timetable_history
+}
+
+TableGroup homework_and_assignments {
+  homework
+  homework_files
+  assignments
+  submissions
+  submission_files
+  grades
+}
+
+TableGroup examinations_and_results {
+  grading_scales
+  grade_bands
+  exams
+  exam_classes
+  exam_papers
+  exam_schedules
+  exam_registrations
+  marks
+  report_cards
+  published_results
+}
+
+TableGroup fees {
+  fee_heads
+  fee_structures
+  fee_items
+  student_fees
+  invoices
+  invoice_items
+  payments
+  payment_allocations
+  discounts
+  invoice_adjustments
+  refunds
+  online_payments
+  payment_reminders
+  receipt_templates
+}
+
+TableGroup accounting {
+  accounts
+  accounting_periods
+  journal_entries
+  journal_lines
+  expense_categories
+  expenses
+  transactions
+}
+
+TableGroup hr_and_payroll {
+  salaries
+  salary_components
+  salary_items
+  payroll_runs
+  payslips
+  payslip_adjustments
+  salary_payments
+  leave_balances
+  payslip_files
+}
+
+TableGroup communication_and_notifications {
+  announcements
+  announcement_recipients
+  notifications
+  notification_templates
+  notification_preferences
+  delivery_logs
+  conversations
+  conversation_members
+  messages
+}
+
+TableGroup parent_teacher_app_support {
+  leave_requests
+  user_preferences
+}
+
+TableGroup library {
+  book_categories
+  books
+  book_copies
+  book_loans
+  book_returns
+}
+
+TableGroup transport {
+  vehicles
+  drivers
+  routes
+  route_stops
+  student_transport
+  vehicle_maintenance
+  gps_logs
+}
+
+TableGroup inventory_and_procurement {
+  item_categories
+  items
+  suppliers
+  purchase_orders
+  purchase_order_items
+  stores
+  stock_movements
+  assets
+  asset_assignments
+}
+
+TableGroup audit_integrations_privacy {
+  audit_logs
+  integrations
+  webhooks
+  exports
+  consents
+  retention_rules
+}

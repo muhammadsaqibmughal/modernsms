@@ -1,0 +1,636 @@
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
+  moduleFormat    = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model admin_logins {
+  id              String   @id(map: "pk_admin_logins") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id         String?  @db.Uuid
+  attempted_email String?  @db.VarChar(255)
+  ip_address      String?  @db.Inet
+  user_agent      String?
+  status          String   @db.VarChar(20)
+  failure_reason  String?  @db.VarChar(100)
+  logged_at       DateTime @default(now()) @db.Timestamptz(6)
+  admins          admins?  @relation(fields: [user_id], references: [id], onUpdate: NoAction, map: "fk_admin_logins_user")
+
+  @@index([ip_address, logged_at(sort: Desc)], map: "ix_admin_logins_ip")
+  @@index([user_id, logged_at(sort: Desc)], map: "ix_admin_logins_user")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model admin_otp_codes {
+  id          String    @id(map: "pk_admin_otp_codes") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id     String    @db.Uuid
+  purpose     String    @db.VarChar(30)
+  token_hash  String    @unique(map: "uq_admin_otp_codes_hash") @db.VarChar(128)
+  expires_at  DateTime  @db.Timestamptz(6)
+  consumed_at DateTime? @db.Timestamptz(6)
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  admins      admins    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_admin_otp_codes_user")
+
+  @@index([user_id, purpose], map: "ix_admin_otp_codes_user")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model admin_permissions {
+  id                     String                   @id(map: "pk_admin_permissions") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  module                 String                   @db.VarChar(50)
+  permission_key         String                   @unique(map: "uq_admin_permissions_key") @db.VarChar(100)
+  name                   String                   @db.VarChar(150)
+  description            String?
+  created_at             DateTime                 @default(now()) @db.Timestamptz(6)
+  admin_role_permissions admin_role_permissions[]
+}
+
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model admin_role_permissions {
+  id                String            @id(map: "pk_admin_role_permissions") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  role_id           String            @db.Uuid
+  permission_id     String            @db.Uuid
+  created_at        DateTime          @default(now()) @db.Timestamptz(6)
+  admin_permissions admin_permissions @relation(fields: [permission_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_admin_role_permissions_permission")
+  admin_roles       admin_roles       @relation(fields: [role_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_admin_role_permissions_role")
+
+  @@unique([role_id, permission_id], map: "uq_admin_role_permissions")
+  @@index([permission_id], map: "ix_admin_role_permissions_permission")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model admin_roles {
+  id                     String                   @id(map: "pk_admin_roles") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                   String                   @db.VarChar(100)
+  slug                   String                   @unique(map: "uq_admin_roles_slug") @db.VarChar(100)
+  description            String?
+  is_system              Boolean                  @default(false)
+  created_at             DateTime                 @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime                 @default(now()) @db.Timestamptz(6)
+  admin_role_permissions admin_role_permissions[]
+  admin_user_roles       admin_user_roles[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model admin_sessions {
+  id                 String    @id(map: "pk_admin_sessions") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id            String    @db.Uuid
+  session_token_hash String    @unique(map: "uq_admin_sessions_token") @db.VarChar(128)
+  ip_address         String?   @db.Inet
+  user_agent         String?
+  created_at         DateTime  @default(now()) @db.Timestamptz(6)
+  last_seen_at       DateTime? @db.Timestamptz(6)
+  expires_at         DateTime  @db.Timestamptz(6)
+  revoked_at         DateTime? @db.Timestamptz(6)
+  admins             admins    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_admin_sessions_user")
+
+  @@index([user_id, expires_at], map: "ix_admin_sessions_user")
+}
+
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model admin_user_roles {
+  id                                          String      @id(map: "pk_admin_user_roles") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id                                     String      @db.Uuid
+  role_id                                     String      @db.Uuid
+  assigned_by                                 String?     @db.Uuid
+  assigned_at                                 DateTime    @default(now()) @db.Timestamptz(6)
+  admins_admin_user_roles_assigned_byToadmins admins?     @relation("admin_user_roles_assigned_byToadmins", fields: [assigned_by], references: [id], onUpdate: NoAction, map: "fk_admin_user_roles_assigned_by")
+  admin_roles                                 admin_roles @relation(fields: [role_id], references: [id], onUpdate: NoAction, map: "fk_admin_user_roles_role")
+  admins_admin_user_roles_user_idToadmins     admins      @relation("admin_user_roles_user_idToadmins", fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_admin_user_roles_user")
+
+  @@unique([user_id, role_id], map: "uq_admin_user_roles")
+  @@index([role_id], map: "ix_admin_user_roles_role")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model admins {
+  id                                                    String             @id(map: "pk_admins") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                                                  String             @db.VarChar(150)
+  email                                                 String             @unique(map: "uq_admins_email") @db.VarChar(255)
+  phone                                                 String?            @db.VarChar(20)
+  password_hash                                         String             @db.VarChar(255)
+  status                                                String             @default("active") @db.VarChar(20)
+  two_factor_enabled                                    Boolean            @default(false)
+  failed_login_count                                    Int                @default(0) @db.SmallInt
+  locked_until                                          DateTime?          @db.Timestamptz(6)
+  email_verified_at                                     DateTime?          @db.Timestamptz(6)
+  last_login_at                                         DateTime?          @db.Timestamptz(6)
+  password_changed_at                                   DateTime?          @db.Timestamptz(6)
+  created_at                                            DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at                                            DateTime           @default(now()) @db.Timestamptz(6)
+  deleted_at                                            DateTime?          @db.Timestamptz(6)
+  admin_logins                                          admin_logins[]
+  admin_otp_codes                                       admin_otp_codes[]
+  admin_sessions                                        admin_sessions[]
+  admin_user_roles_admin_user_roles_assigned_byToadmins admin_user_roles[] @relation("admin_user_roles_assigned_byToadmins")
+  admin_user_roles_admin_user_roles_user_idToadmins     admin_user_roles[] @relation("admin_user_roles_user_idToadmins")
+  announcements                                         announcements[]
+  audit_logs                                            audit_logs[]
+  backups                                               backups[]
+  notifications                                         notifications[]
+  payments_payments_recorded_byToadmins                 payments[]         @relation("payments_recorded_byToadmins")
+  payments_payments_verified_byToadmins                 payments[]         @relation("payments_verified_byToadmins")
+  schools_schools_approved_byToadmins                   schools[]          @relation("schools_approved_byToadmins")
+  schools_schools_status_changed_byToadmins             schools[]          @relation("schools_status_changed_byToadmins")
+  settings                                              settings[]
+  setup_jobs                                            setup_jobs[]
+  subscriptions                                         subscriptions[]
+  ticket_messages                                       ticket_messages[]
+  tickets                                               tickets[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model announcements {
+  id            String    @id(map: "pk_announcements") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title         String    @db.VarChar(200)
+  content       String
+  target_type   String    @default("all_tenants") @db.VarChar(20)
+  target_filter Json      @default("{}")
+  publish_at    DateTime  @default(now()) @db.Timestamptz(6)
+  expires_at    DateTime? @db.Timestamptz(6)
+  status        String    @default("draft") @db.VarChar(20)
+  created_by    String?   @db.Uuid
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @db.Timestamptz(6)
+  admins        admins?   @relation(fields: [created_by], references: [id], onUpdate: NoAction, map: "fk_announcements_created_by")
+
+  @@index([status, publish_at], map: "ix_announcements_publish")
+}
+
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model audit_logs {
+  id          String   @id(map: "pk_audit_logs") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String?  @db.Uuid
+  actor_id    String?  @db.Uuid
+  action      String   @db.VarChar(100)
+  entity_type String   @db.VarChar(100)
+  entity_id   String?  @db.Uuid
+  old_values  Json?
+  new_values  Json?
+  metadata    Json     @default("{}")
+  ip_address  String?  @db.Inet
+  user_agent  String?
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  admins      admins?  @relation(fields: [actor_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_audit_logs_actor")
+  schools     schools? @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_audit_logs_tenant")
+
+  @@index([actor_id, created_at(sort: Desc)], map: "ix_audit_logs_actor")
+  @@index([entity_type, entity_id], map: "ix_audit_logs_entity")
+  @@index([tenant_id, created_at(sort: Desc)], map: "ix_audit_logs_tenant", where: raw("(tenant_id IS NOT NULL)"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model backups {
+  id           String    @id(map: "pk_backups") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String    @db.Uuid
+  backup_type  String    @db.VarChar(20)
+  storage_path String?
+  file_size    BigInt?
+  checksum     String?   @db.VarChar(128)
+  status       String    @default("pending") @db.VarChar(20)
+  triggered_by String?   @db.Uuid
+  started_at   DateTime? @db.Timestamptz(6)
+  completed_at DateTime? @db.Timestamptz(6)
+  expires_at   DateTime? @db.Timestamptz(6)
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  schools      schools   @relation(fields: [tenant_id], references: [id], onUpdate: NoAction, map: "fk_backups_tenant")
+  admins       admins?   @relation(fields: [triggered_by], references: [id], onUpdate: NoAction, map: "fk_backups_triggered_by")
+
+  @@index([expires_at], map: "ix_backups_expiry", where: raw("((status)::text = 'completed'::text)"))
+  @@index([tenant_id, created_at(sort: Desc)], map: "ix_backups_tenant")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model integrations {
+  id                       String   @id(map: "pk_integrations") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider                 String   @db.VarChar(50)
+  integration_type         String   @db.VarChar(30)
+  configuration            Json     @default("{}")
+  configuration_secret_ref String?  @db.VarChar(255)
+  status                   String   @default("inactive") @db.VarChar(20)
+  created_at               DateTime @default(now()) @db.Timestamptz(6)
+  updated_at               DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([provider, integration_type], map: "uq_integrations")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model invoice_lines {
+  id          String   @id(map: "pk_invoice_lines") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  invoice_id  String   @db.Uuid
+  line_type   String   @db.VarChar(20)
+  description String   @db.VarChar(255)
+  quantity    Int      @default(1)
+  unit_price  Decimal  @db.Decimal(10, 2)
+  amount      Decimal? @default(dbgenerated("((quantity)::numeric * unit_price)")) @db.Decimal(12, 2)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  invoices    invoices @relation(fields: [invoice_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_invoice_lines_invoice")
+
+  @@unique([invoice_id, line_type], map: "uq_invoice_lines_seat_type", where: raw("((line_type)::text = ANY ((ARRAY['flat_fee'::character varying, 'students'::character varying, 'teachers'::character varying, 'minimum_fee_topup'::character varying])::text[]))"))
+  @@index([invoice_id], map: "ix_invoice_lines_invoice")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model invoices {
+  id              String          @id(map: "pk_invoices") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String          @db.Uuid
+  subscription_id String          @db.Uuid
+  invoice_number  String          @unique(map: "uq_invoices_number") @db.VarChar(40)
+  period_start    DateTime?       @db.Date
+  period_end      DateTime?       @db.Date
+  currency        String          @default("PKR") @db.Char(3)
+  subtotal        Decimal         @db.Decimal(12, 2)
+  tax_amount      Decimal         @default(0) @db.Decimal(12, 2)
+  discount_amount Decimal         @default(0) @db.Decimal(12, 2)
+  total_amount    Decimal?        @default(dbgenerated("((subtotal + tax_amount) - discount_amount)")) @db.Decimal(12, 2)
+  issue_date      DateTime        @default(dbgenerated("CURRENT_DATE")) @db.Date
+  due_date        DateTime        @db.Date
+  status          String          @default("draft") @db.VarChar(20)
+  paid_at         DateTime?       @db.Timestamptz(6)
+  created_at      DateTime        @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime        @default(now()) @db.Timestamptz(6)
+  invoice_lines   invoice_lines[]
+  subscriptions   subscriptions   @relation(fields: [subscription_id, tenant_id], references: [id, tenant_id], onUpdate: NoAction, map: "fk_invoices_subscription")
+  schools         schools         @relation(fields: [tenant_id], references: [id], onUpdate: NoAction, map: "fk_invoices_tenant")
+  payments        payments[]
+
+  @@index([subscription_id], map: "ix_invoices_subscription")
+  @@index([tenant_id, status, due_date], map: "ix_invoices_tenant_status")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model notifications {
+  id           String    @id(map: "pk_notifications") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  recipient_id String    @db.Uuid
+  title        String    @db.VarChar(200)
+  message      String
+  channel      String    @default("in_app") @db.VarChar(10)
+  status       String    @default("pending") @db.VarChar(20)
+  sent_at      DateTime? @db.Timestamptz(6)
+  read_at      DateTime? @db.Timestamptz(6)
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  admins       admins    @relation(fields: [recipient_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_notifications_recipient")
+
+  @@index([recipient_id, created_at(sort: Desc)], map: "ix_notifications_recipient")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model payments {
+  id                                  String    @id(map: "pk_payments") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  invoice_id                          String    @db.Uuid
+  amount                              Decimal   @db.Decimal(12, 2)
+  currency                            String    @default("PKR") @db.Char(3)
+  payment_method                      String    @db.VarChar(30)
+  transaction_reference               String?   @db.VarChar(100)
+  provider_reference                  String?   @db.VarChar(150)
+  status                              String    @default("pending") @db.VarChar(20)
+  paid_at                             DateTime? @db.Timestamptz(6)
+  proof_file_path                     String?
+  notes                               String?
+  recorded_by                         String?   @db.Uuid
+  verified_by                         String?   @db.Uuid
+  verified_at                         DateTime? @db.Timestamptz(6)
+  created_at                          DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at                          DateTime  @default(now()) @db.Timestamptz(6)
+  invoices                            invoices  @relation(fields: [invoice_id], references: [id], onUpdate: NoAction, map: "fk_payments_invoice")
+  admins_payments_recorded_byToadmins admins?   @relation("payments_recorded_byToadmins", fields: [recorded_by], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_payments_recorded_by")
+  admins_payments_verified_byToadmins admins?   @relation("payments_verified_byToadmins", fields: [verified_by], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_payments_verified_by")
+
+  @@unique([payment_method, provider_reference], map: "uq_payments_provider_ref", where: raw("(provider_reference IS NOT NULL)"))
+  @@index([invoice_id], map: "ix_payments_invoice")
+  @@index([created_at], map: "ix_payments_unverified", where: raw("((status)::text = 'pending'::text)"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model plan_features {
+  id          String   @id(map: "pk_plan_features") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  plan_id     String   @db.Uuid
+  feature_key String   @db.VarChar(100)
+  is_enabled  Boolean  @default(true)
+  limit_value Int?
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @db.Timestamptz(6)
+  plans       plans    @relation(fields: [plan_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_plan_features_plan")
+
+  @@unique([plan_id, feature_key], map: "uq_plan_features")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model plans {
+  id                  String          @id(map: "pk_plans") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                String          @db.VarChar(100)
+  slug                String          @unique(map: "uq_plans_slug") @db.VarChar(100)
+  description         String?
+  pricing_model       String          @default("per_user") @db.VarChar(10)
+  monthly_price       Decimal         @default(0) @db.Decimal(12, 2)
+  yearly_price        Decimal         @default(0) @db.Decimal(12, 2)
+  price_per_student   Decimal?        @db.Decimal(10, 2)
+  price_per_teacher   Decimal?        @db.Decimal(10, 2)
+  minimum_monthly_fee Decimal         @default(0) @db.Decimal(12, 2)
+  count_method        String          @default("peak") @db.VarChar(12)
+  currency            String          @default("PKR") @db.Char(3)
+  max_students        Int?
+  max_teachers        Int?
+  max_branches        Int?
+  storage_limit_mb    BigInt?
+  trial_days          Int             @default(0)
+  is_active           Boolean         @default(true)
+  created_at          DateTime        @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime        @default(now()) @db.Timestamptz(6)
+  deleted_at          DateTime?       @db.Timestamptz(6)
+  plan_features       plan_features[]
+  subscriptions       subscriptions[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model school_accounts {
+  id                 String    @id(map: "pk_school_accounts") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String    @unique(map: "uq_school_accounts_tenant") @db.Uuid
+  name               String    @db.VarChar(150)
+  email              String    @unique(map: "uq_school_accounts_email") @db.VarChar(255)
+  phone              String?   @db.VarChar(20)
+  password_hash      String    @db.VarChar(255)
+  failed_login_count Int       @default(0) @db.SmallInt
+  locked_until       DateTime? @db.Timestamptz(6)
+  last_login_at      DateTime? @db.Timestamptz(6)
+  created_at         DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime  @default(now()) @db.Timestamptz(6)
+  schools            schools   @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_school_accounts_tenant")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model school_domains {
+  id                  String    @id(map: "pk_school_domains") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String    @unique(map: "uq_school_domains_one_primary", where: raw("is_primary")) @db.Uuid
+  domain              String    @unique(map: "uq_school_domains_domain") @db.VarChar(253)
+  domain_type         String    @db.VarChar(20)
+  is_primary          Boolean   @default(false)
+  verification_status String    @default("pending") @db.VarChar(20)
+  verification_token  String?   @db.VarChar(128)
+  ssl_status          String    @default("pending") @db.VarChar(20)
+  verified_at         DateTime? @db.Timestamptz(6)
+  is_active           Boolean   @default(true)
+  created_at          DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime  @default(now()) @db.Timestamptz(6)
+  schools             schools   @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_school_domains_tenant")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model school_schemas {
+  id                     String           @id(map: "pk_school_schemas") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id              String           @unique(map: "uq_school_schemas_tenant") @db.Uuid
+  shared_database_id     String           @db.Uuid
+  schema_name            String           @unique(map: "uq_school_schemas_schema") @db.VarChar(63)
+  db_role                String           @unique(map: "uq_school_schemas_role") @db.VarChar(63)
+  credentials_secret_ref String           @db.VarChar(255)
+  schema_version         String?          @db.VarChar(30)
+  status                 String           @default("pending") @db.VarChar(20)
+  provisioned_at         DateTime?        @db.Timestamptz(6)
+  last_migrated_at       DateTime?        @db.Timestamptz(6)
+  last_backup_at         DateTime?        @db.Timestamptz(6)
+  created_at             DateTime         @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime         @default(now()) @db.Timestamptz(6)
+  shared_databases       shared_databases @relation(fields: [shared_database_id], references: [id], onUpdate: NoAction, map: "fk_school_schemas_database")
+  schools                schools          @relation(fields: [tenant_id], references: [id], onUpdate: NoAction, map: "fk_school_schemas_tenant")
+
+  @@index([shared_database_id, status], map: "ix_school_schemas_database")
+  @@index([status], map: "ix_school_schemas_status")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model school_usage {
+  id           String   @id(map: "pk_school_usage") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String   @db.Uuid
+  metric_key   String   @db.VarChar(50)
+  metric_value BigInt
+  recorded_at  DateTime @default(now()) @db.Timestamptz(6)
+  schools      schools  @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_school_usage_tenant")
+
+  @@unique([tenant_id, metric_key, recorded_at], map: "uq_school_usage")
+  @@index([tenant_id, metric_key, recorded_at(sort: Desc)], map: "ix_school_usage_metric")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model schools {
+  id                                       String           @id(map: "pk_schools") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  school_name                              String           @db.VarChar(200)
+  slug                                     String           @unique(map: "uq_schools_slug") @db.VarChar(63)
+  tenant_code                              String           @unique(map: "uq_schools_code") @default(dbgenerated("('SCH'::text || lpad((nextval('school_code_seq'::regclass))::text, 5, '0'::text))")) @db.VarChar(30)
+  contact_email                            String?          @db.VarChar(255)
+  contact_phone                            String?          @db.VarChar(20)
+  address                                  String?
+  city                                     String?          @db.VarChar(100)
+  estimated_students                       Int?
+  status                                   String           @default("pending") @db.VarChar(20)
+  status_reason                            String?
+  status_changed_at                        DateTime?        @db.Timestamptz(6)
+  status_changed_by                        String?          @db.Uuid
+  approved_at                              DateTime?        @db.Timestamptz(6)
+  approved_by                              String?          @db.Uuid
+  onboarding_status                        String           @default("pending") @db.VarChar(20)
+  timezone                                 String           @default("Asia/Karachi") @db.VarChar(50)
+  currency                                 String           @default("PKR") @db.Char(3)
+  default_language                         String           @default("en") @db.VarChar(10)
+  suspended_at                             DateTime?        @db.Timestamptz(6)
+  suspension_reason                        String?
+  created_at                               DateTime         @default(now()) @db.Timestamptz(6)
+  updated_at                               DateTime         @default(now()) @db.Timestamptz(6)
+  deleted_at                               DateTime?        @db.Timestamptz(6)
+  audit_logs                               audit_logs[]
+  backups                                  backups[]
+  invoices                                 invoices[]
+  school_accounts                          school_accounts?
+  school_domains                           school_domains?
+  school_schemas                           school_schemas?
+  school_usage                             school_usage[]
+  admins_schools_approved_byToadmins       admins?          @relation("schools_approved_byToadmins", fields: [approved_by], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_schools_approved_by")
+  admins_schools_status_changed_byToadmins admins?          @relation("schools_status_changed_byToadmins", fields: [status_changed_by], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_schools_status_changed_by")
+  setup_jobs                               setup_jobs[]
+  subscriptions                            subscriptions?
+  tickets                                  tickets[]
+
+  @@index([status], map: "ix_schools_status", where: raw("(deleted_at IS NULL)"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model settings {
+  id            String   @id(map: "pk_settings") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  setting_key   String   @unique(map: "uq_settings_key") @db.VarChar(100)
+  setting_value String?
+  value_type    String   @default("string") @db.VarChar(10)
+  description   String?
+  updated_by    String?  @db.Uuid
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime @default(now()) @db.Timestamptz(6)
+  admins        admins?  @relation(fields: [updated_by], references: [id], onUpdate: NoAction, map: "fk_settings_updated_by")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model setup_jobs {
+  id                    String    @id(map: "pk_setup_jobs") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id             String    @db.Uuid
+  operation             String    @db.VarChar(40)
+  target_schema_version String?   @db.VarChar(30)
+  payload               Json      @default("{}")
+  status                String    @default("queued") @db.VarChar(20)
+  requested_by          String?   @db.Uuid
+  started_at            DateTime? @db.Timestamptz(6)
+  completed_at          DateTime? @db.Timestamptz(6)
+  error_message         String?
+  retry_count           Int       @default(0)
+  created_at            DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime  @default(now()) @db.Timestamptz(6)
+  admins                admins?   @relation(fields: [requested_by], references: [id], onUpdate: NoAction, map: "fk_setup_jobs_requested_by")
+  schools               schools   @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_setup_jobs_tenant")
+
+  @@index([status], map: "ix_setup_jobs_open", where: raw("((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying])::text[]))"))
+  @@index([tenant_id, created_at(sort: Desc)], map: "ix_setup_jobs_tenant")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model shared_databases {
+  id               String           @id(map: "pk_shared_databases") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  database_name    String           @db.VarChar(63)
+  database_host    String           @db.VarChar(253)
+  database_port    Int              @default(5432)
+  max_schools      Int              @default(400)
+  admin_secret_ref String           @db.VarChar(255)
+  status           String           @default("active") @db.VarChar(20)
+  notes            String?
+  created_at       DateTime         @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime         @default(now()) @db.Timestamptz(6)
+  school_schemas   school_schemas[]
+
+  @@unique([database_host, database_port, database_name], map: "uq_shared_databases_location")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model subscriptions {
+  id                   String     @id(map: "pk_subscriptions") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String     @unique(map: "uq_subscriptions_one_live", where: raw("((status)::text = ANY ((ARRAY['trialing'::character varying, 'active'::character varying, 'past_due'::character varying, 'grace_period'::character varying])::text[]))")) @db.Uuid
+  plan_id              String     @db.Uuid
+  billing_cycle        String     @db.VarChar(10)
+  start_date           DateTime   @db.Date
+  end_date             DateTime?  @db.Date
+  trial_ends_at        DateTime?  @db.Timestamptz(6)
+  grace_period_ends_at DateTime?  @db.Timestamptz(6)
+  status               String     @default("pending") @db.VarChar(20)
+  pricing_model        String     @db.VarChar(10)
+  monthly_price        Decimal    @db.Decimal(12, 2)
+  yearly_price         Decimal    @db.Decimal(12, 2)
+  price_per_student    Decimal?   @db.Decimal(10, 2)
+  price_per_teacher    Decimal?   @db.Decimal(10, 2)
+  minimum_monthly_fee  Decimal    @db.Decimal(12, 2)
+  count_method         String     @db.VarChar(12)
+  auto_renew           Boolean    @default(false)
+  request_ticket_id    String?    @db.Uuid
+  activated_by         String?    @db.Uuid
+  activated_at         DateTime?  @db.Timestamptz(6)
+  activation_notes     String?
+  cancelled_at         DateTime?  @db.Timestamptz(6)
+  created_at           DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime   @default(now()) @db.Timestamptz(6)
+  invoices             invoices[]
+  admins               admins?    @relation(fields: [activated_by], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_subscriptions_activated_by")
+  plans                plans      @relation(fields: [plan_id], references: [id], onUpdate: NoAction, map: "fk_subscriptions_plan")
+  tickets              tickets?   @relation(fields: [request_ticket_id], references: [id], onUpdate: NoAction, map: "fk_subscriptions_request_ticket")
+  schools              schools    @relation(fields: [tenant_id], references: [id], onUpdate: NoAction, map: "fk_subscriptions_tenant")
+
+  @@unique([id, tenant_id], map: "uq_subscriptions_id_tenant")
+  @@index([created_at], map: "ix_subscriptions_pending", where: raw("((status)::text = 'pending'::text)"))
+  @@index([plan_id], map: "ix_subscriptions_plan")
+  @@index([end_date], map: "ix_subscriptions_renewal", where: raw("(auto_renew AND ((status)::text = ANY ((ARRAY['active'::character varying, 'trialing'::character varying])::text[])))"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model ticket_messages {
+  id                    String   @id(map: "pk_ticket_messages") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ticket_id             String   @db.Uuid
+  sender_type           String   @db.VarChar(20)
+  sender_id             String?  @db.Uuid
+  sender_tenant_user_id String?  @db.Uuid
+  message               String
+  attachment_path       String?
+  is_internal_note      Boolean  @default(false)
+  created_at            DateTime @default(now()) @db.Timestamptz(6)
+  admins                admins?  @relation(fields: [sender_id], references: [id], onUpdate: NoAction, map: "fk_ticket_messages_sender")
+  tickets               tickets  @relation(fields: [ticket_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_ticket_messages_ticket")
+
+  @@index([ticket_id, created_at], map: "ix_ticket_messages_ticket")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model tickets {
+  id                       String            @id(map: "pk_tickets") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ticket_number            String            @unique(map: "uq_tickets_number") @db.VarChar(30)
+  tenant_id                String            @db.Uuid
+  opened_by_tenant_user_id String?           @db.Uuid
+  opened_by_name           String?           @db.VarChar(150)
+  opened_by_email          String?           @db.VarChar(255)
+  subject                  String            @db.VarChar(255)
+  description              String
+  category                 String?           @db.VarChar(30)
+  priority                 String            @default("medium") @db.VarChar(10)
+  status                   String            @default("open") @db.VarChar(20)
+  assigned_to              String?           @db.Uuid
+  resolved_at              DateTime?         @db.Timestamptz(6)
+  closed_at                DateTime?         @db.Timestamptz(6)
+  created_at               DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at               DateTime          @default(now()) @db.Timestamptz(6)
+  subscriptions            subscriptions[]
+  ticket_messages          ticket_messages[]
+  admins                   admins?           @relation(fields: [assigned_to], references: [id], onUpdate: NoAction, map: "fk_tickets_assigned_to")
+  schools                  schools           @relation(fields: [tenant_id], references: [id], onUpdate: NoAction, map: "fk_tickets_tenant")
+
+  @@index([assigned_to, status], map: "ix_tickets_assignee", where: raw("((status)::text <> ALL ((ARRAY['resolved'::character varying, 'closed'::character varying])::text[]))"))
+  @@index([tenant_id, status], map: "ix_tickets_tenant")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model webhooks {
+  id              String    @id(map: "pk_webhooks") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider        String    @db.VarChar(50)
+  event_id        String    @db.VarChar(150)
+  event_type      String?   @db.VarChar(100)
+  payload         Json
+  signature_valid Boolean?
+  status          String    @default("received") @db.VarChar(20)
+  error_message   String?
+  received_at     DateTime  @default(now()) @db.Timestamptz(6)
+  processed_at    DateTime? @db.Timestamptz(6)
+
+  @@unique([provider, event_id], map: "uq_webhooks")
+  @@index([status, received_at], map: "ix_webhooks_pending", where: raw("((status)::text = ANY ((ARRAY['received'::character varying, 'failed'::character varying])::text[]))"))
+}

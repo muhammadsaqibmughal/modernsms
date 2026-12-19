@@ -1,0 +1,887 @@
+// Master (platform) database
+// GENERATED from the executed SQL schema (PostgreSQL catalog) - keep in sync with the .sql file.
+// Source database: PostgreSQL 16.16
+
+Project master_schema {
+  database_type: 'PostgreSQL'
+  Note: 'Central SaaS database: platform staff, tenant registry and routing, provisioning, subscriptions, support, audit. School schemas are referenced only logically (shared_databases + school_schemas), never by foreign key.'
+}
+
+Table admin_logins {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid
+  attempted_email varchar(255)
+  ip_address inet
+  user_agent text
+  status varchar(20) [not null]
+  failure_reason varchar(100)
+  logged_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (ip_address, logged_at) [name: 'ix_admin_logins_ip']
+    (user_id, logged_at) [name: 'ix_admin_logins_user']
+  }
+
+  Note: '''Login attempts of platform staff; user_id NULL when the e-mail did not match an account.
+
+CHECK constraints:
+- ck_admin_logins_status: CHECK (status IN ('success', 'failed', 'locked', 'two_factor_required', 'two_factor_failed'))'''
+}
+
+Table admin_otp_codes {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  purpose varchar(30) [not null]
+  token_hash varchar(128) [not null, unique]
+  expires_at timestamptz [not null]
+  consumed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, purpose) [name: 'ix_admin_otp_codes_user']
+  }
+
+  Note: '''NEW. One-time tokens (hashed) supporting email_verified_at and password reset flows.
+
+CHECK constraints:
+- ck_admin_otp_codes_purpose: CHECK (purpose IN ('email_verification', 'password_reset', 'invitation', 'two_factor_recovery'))'''
+}
+
+Table admin_permissions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  module varchar(50) [not null]
+  permission_key varchar(100) [not null, unique]
+  name varchar(150) [not null]
+  description text
+  created_at timestamptz [not null, default: `now()`]
+
+  Note: '''Atomic platform permissions, e.g. schools.create, schools.suspend, subscriptions.manage.
+
+CHECK constraints:
+- ck_admin_permissions_key: CHECK (((permission_key) ~ '^[a-z0-9_]+(\\.[a-z0-9_]+)+$'))'''
+}
+
+Table admin_role_permissions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  role_id uuid [not null]
+  permission_id uuid [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (role_id, permission_id) [unique, name: 'uq_admin_role_permissions']
+    permission_id [name: 'ix_admin_role_permissions_permission']
+  }
+
+  Note: '''Junction: which permissions each platform role grants.'''
+}
+
+Table admin_roles {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(100) [not null]
+  slug varchar(100) [not null, unique]
+  description text
+  is_system boolean [not null, default: false, note: 'System roles are seeded and cannot be deleted or renamed by the UI.']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''Platform-level roles, e.g. super-admin, support-manager, billing-manager, technical-admin.
+
+CHECK constraints:
+- ck_admin_roles_slug: CHECK (((slug) ~ '^[a-z0-9_-]+$'))
+
+Triggers:
+- trg_admin_roles_updated_at -> set_updated_at()'''
+}
+
+Table admin_sessions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  session_token_hash varchar(128) [not null, unique]
+  ip_address inet
+  user_agent text
+  created_at timestamptz [not null, default: `now()`]
+  last_seen_at timestamptz
+  expires_at timestamptz [not null]
+  revoked_at timestamptz
+
+  indexes {
+    (user_id, expires_at) [name: 'ix_admin_sessions_user']
+  }
+
+  Note: '''NEW. Active/revoked sessions of platform staff. Only a hash of the token is stored.
+
+CHECK constraints:
+- ck_admin_sessions_expiry: CHECK ((expires_at > created_at))'''
+}
+
+Table admin_user_roles {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  role_id uuid [not null]
+  assigned_by uuid
+  assigned_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, role_id) [unique, name: 'uq_admin_user_roles']
+    role_id [name: 'ix_admin_user_roles_role']
+  }
+
+  Note: '''Junction: roles held by each platform user.'''
+}
+
+Table admins {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(150) [not null]
+  email varchar(255) [not null, note: 'Stored lower-case; globally unique (soft-deleted rows keep their e-mail reserved).']
+  phone varchar(20)
+  password_hash varchar(255) [not null, note: 'Argon2id/bcrypt hash produced by the application. Plaintext is never stored.']
+  status varchar(20) [not null, default: 'active']
+  two_factor_enabled boolean [not null, default: false]
+  failed_login_count smallint [not null, default: 0]
+  locked_until timestamptz [note: 'Brute-force lockout end time; set by the application after repeated failures.']
+  email_verified_at timestamptz
+  last_login_at timestamptz
+  password_changed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  indexes {
+    email [unique, name: 'uq_admins_email']
+  }
+
+  Note: '''Staff who operate the SaaS platform (Super Admin, Support, Billing, Technical). Never school users.
+
+CHECK constraints:
+- ck_admins_email_lower: CHECK (((email) = lower((email))))
+- ck_admins_failed_login: CHECK ((failed_login_count >= 0))
+- ck_admins_status: CHECK (status IN ('active', 'inactive', 'suspended'))
+
+Triggers:
+- trg_admins_updated_at -> set_updated_at()'''
+}
+
+Table announcements {
+  id uuid [pk, default: `gen_random_uuid()`]
+  title varchar(200) [not null]
+  content text [not null]
+  target_type varchar(20) [not null, default: 'all_tenants']
+  target_filter jsonb [not null, default: '{}', note: 'e.g. {"plan_ids":[...]} or {"tenant_ids":[...]} depending on target_type.']
+  publish_at timestamptz [not null, default: `now()`]
+  expires_at timestamptz
+  status varchar(20) [not null, default: 'draft']
+  created_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (status, publish_at) [name: 'ix_announcements_publish']
+  }
+
+  Note: '''Platform-wide announcements shown to school admins (maintenance, releases).
+
+CHECK constraints:
+- ck_announcements_dates: CHECK (((expires_at IS NULL) OR (expires_at > publish_at)))
+- ck_announcements_status: CHECK (status IN ('draft', 'scheduled', 'published', 'archived'))
+- ck_announcements_target: CHECK (target_type IN ('all_tenants', 'plan', 'schools', 'platform_staff'))
+
+Triggers:
+- trg_announcements_updated_at -> set_updated_at()'''
+}
+
+Table audit_logs {
+  id uuid [pk, default: `gen_random_uuid()`]
+  tenant_id uuid
+  actor_id uuid [note: 'NULL = system/automated action.']
+  action varchar(100) [not null]
+  entity_type varchar(100) [not null]
+  entity_id uuid
+  old_values jsonb
+  new_values jsonb
+  metadata jsonb [not null, default: '{}']
+  ip_address inet
+  user_agent text
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (actor_id, created_at) [name: 'ix_audit_logs_actor']
+    (entity_type, entity_id) [name: 'ix_audit_logs_entity']
+    (tenant_id, created_at) [name: 'ix_audit_logs_tenant', note: 'partial index WHERE (tenant_id IS NOT NULL)']
+  }
+
+  Note: '''Append-only audit trail of platform actions. tenant_id set = tenant administration (former tenant_audit_logs, exposed via the tenant_audit_logs view). Updates/deletes blocked by trigger.
+
+Triggers:
+- trg_audit_logs_append_only -> prevent_modification()'''
+}
+
+Table backups {
+  id uuid [pk, default: `gen_random_uuid()`]
+  tenant_id uuid [not null]
+  backup_type varchar(20) [not null]
+  storage_path text
+  file_size bigint
+  checksum varchar(128)
+  status varchar(20) [not null, default: 'pending']
+  triggered_by uuid
+  started_at timestamptz
+  completed_at timestamptz
+  expires_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    expires_at [name: 'ix_backups_expiry', note: 'partial index WHERE ((status) = \'completed\')']
+    (tenant_id, created_at) [name: 'ix_backups_tenant']
+  }
+
+  Note: '''Backup catalogue per school schema (pg_dump --schema=school_x). storage_path points at encrypted object storage. Whole shared databases are also backed up at server level.
+
+CHECK constraints:
+- ck_backups_completed: CHECK ((((status) <> 'completed') OR ((storage_path IS NOT NULL) AND (completed_at IS NOT NULL))))
+- ck_backups_size: CHECK (((file_size IS NULL) OR (file_size >= 0)))
+- ck_backups_status: CHECK (status IN ('pending', 'running', 'completed', 'failed', 'expired', 'deleted'))
+- ck_backups_type: CHECK (backup_type IN ('full', 'incremental', 'schema_only', 'manual', 'pre_migration'))'''
+}
+
+Table integrations {
+  id uuid [pk, default: `gen_random_uuid()`]
+  provider varchar(50) [not null]
+  integration_type varchar(30) [not null]
+  configuration jsonb [not null, default: '{}', note: 'Non-secret settings only (endpoints, sender ids).']
+  configuration_secret_ref varchar(255) [note: 'Secrets-manager reference (was configuration_secret). API keys are never stored in the DB.']
+  status varchar(20) [not null, default: 'inactive']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (provider, integration_type) [unique, name: 'uq_integrations']
+  }
+
+  Note: '''
+
+CHECK constraints:
+- ck_integrations_status: CHECK (status IN ('active', 'inactive', 'error'))
+- ck_integrations_type: CHECK (integration_type IN ('payment', 'email', 'sms', 'whatsapp', 'push', 'storage', 'dns', 'monitoring', 'other'))
+
+Triggers:
+- trg_integrations_updated_at -> set_updated_at()'''
+}
+
+Table invoice_lines {
+  id uuid [pk, default: `gen_random_uuid()`]
+  invoice_id uuid [not null]
+  line_type varchar(20) [not null]
+  description varchar(255) [not null]
+  quantity integer [not null, default: 1, note: 'Billable students/teachers for the period (from school_usage per the subscription count_method), or 1 for a flat fee.']
+  unit_price numeric(10,2) [not null]
+  amount numeric(12,2) [note: 'GENERATED ALWAYS AS ((quantity) * unit_price) STORED.']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    invoice_id [name: 'ix_invoice_lines_invoice']
+    (invoice_id, line_type) [unique, name: 'uq_invoice_lines_seat_type', note: 'partial index WHERE line_type IN (\'flat_fee\', \'students\', \'teachers\', \'minimum_fee_topup\')']
+  }
+
+  Note: '''NEW. Lines of a platform invoice. Per-user plan example: 420 students x 50 + 28 teachers x 100 = PKR 23,800. invoices.subtotal is kept equal to the sum of lines by trigger; lines can change only while the invoice is draft.
+
+CHECK constraints:
+- ck_invoice_lines_type: CHECK (line_type IN ('flat_fee', 'students', 'teachers', 'minimum_fee_topup', 'other'))
+- ck_invoice_lines_values: CHECK (((quantity >= 0) AND (unit_price >= (0))))
+
+Triggers:
+- trg_invoice_lines_recalc -> on_invoice_line_change()'''
+}
+
+Table invoices {
+  id uuid [pk, default: `gen_random_uuid()`]
+  tenant_id uuid [not null]
+  subscription_id uuid [not null]
+  invoice_number varchar(40) [not null, unique]
+  period_start date
+  period_end date
+  currency char(3) [not null, default: 'PKR']
+  subtotal numeric(12,2) [not null]
+  tax_amount numeric(12,2) [not null, default: 0]
+  discount_amount numeric(12,2) [not null, default: 0]
+  total_amount numeric(12,2) [note: 'GENERATED ALWAYS AS ((subtotal + tax_amount) - discount_amount) STORED. Generated: subtotal + tax_amount - discount_amount.']
+  issue_date date [not null, default: `CURRENT_DATE`]
+  due_date date [not null]
+  status varchar(20) [not null, default: 'draft']
+  paid_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    subscription_id [name: 'ix_invoices_subscription']
+    (tenant_id, status, due_date) [name: 'ix_invoices_tenant_status']
+  }
+
+  Note: '''Platform invoices billed to schools. Amounts are a snapshot at issue time.
+
+CHECK constraints:
+- ck_invoices_amounts: CHECK (((subtotal >= (0)) AND (tax_amount >= (0)) AND (discount_amount >= (0)) AND (discount_amount <= (subtotal + tax_amount))))
+- ck_invoices_currency: CHECK ((currency ~ '^[A-Z]{3}$'))
+- ck_invoices_dates: CHECK (((due_date >= issue_date) AND ((period_end IS NULL) OR (period_start IS NULL) OR (period_end >= period_start))))
+- ck_invoices_status: CHECK (status IN ('draft', 'issued', 'partially_paid', 'paid', 'overdue', 'void', 'refunded'))
+
+Triggers:
+- trg_invoices_updated_at -> set_updated_at()'''
+}
+
+Table notifications {
+  id uuid [pk, default: `gen_random_uuid()`]
+  recipient_id uuid [not null]
+  title varchar(200) [not null]
+  message text [not null]
+  channel varchar(10) [not null, default: 'in_app']
+  status varchar(20) [not null, default: 'pending']
+  sent_at timestamptz
+  read_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (recipient_id, created_at) [name: 'ix_notifications_recipient']
+  }
+
+  Note: '''Notifications to platform staff (not to school users; those live in the school schema).
+
+CHECK constraints:
+- ck_notifications_channel: CHECK (channel IN ('in_app', 'email', 'sms', 'push'))
+- ck_notifications_status: CHECK (status IN ('pending', 'sent', 'failed', 'read'))'''
+}
+
+Table payments {
+  id uuid [pk, default: `gen_random_uuid()`]
+  invoice_id uuid [not null]
+  amount numeric(12,2) [not null]
+  currency char(3) [not null, default: 'PKR']
+  payment_method varchar(30) [not null]
+  transaction_reference varchar(100) [note: 'Bank/wallet transaction id or cheque number written on the slip.']
+  provider_reference varchar(150) [note: 'Payment-gateway reference. Unused while billing is manual (reserved for a future gateway).']
+  status varchar(20) [not null, default: 'pending']
+  paid_at timestamptz
+  proof_file_path text [note: 'NEW. Uploaded bank slip / receipt image in private object storage.']
+  notes text
+  recorded_by uuid [note: 'NEW. Platform user who entered the payment.']
+  verified_by uuid [note: 'NEW. Platform user who confirmed the money was received (may differ from recorded_by for segregation of duties).']
+  verified_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    invoice_id [name: 'ix_payments_invoice']
+    created_at [name: 'ix_payments_unverified', note: 'partial index WHERE ((status) = \'pending\')']
+    (payment_method, provider_reference) [unique, name: 'uq_payments_provider_ref', note: 'partial index WHERE (provider_reference IS NOT NULL)']
+  }
+
+  Note: '''Payments against platform invoices (1:N per invoice). Currently entered MANUALLY by platform staff for offline payments (bank transfer, cash, cheque, JazzCash/Easypaisa transfer). Corrections via refund/reversal status, never edits.
+
+CHECK constraints:
+- ck_payments_amount: CHECK ((amount > (0)))
+- ck_payments_method: CHECK (payment_method IN ('bank_transfer', 'cash', 'cheque', 'jazzcash', 'easypaisa', 'card', 'other'))
+- ck_payments_paid: CHECK ((((status) <> 'succeeded') OR (paid_at IS NOT NULL)))
+- ck_payments_source: CHECK (((recorded_by IS NOT NULL) OR (provider_reference IS NOT NULL)))
+- ck_payments_status: CHECK (status IN ('pending', 'succeeded', 'failed', 'refunded', 'reversed'))
+- ck_payments_verified: CHECK ((((status) <> 'succeeded') OR ((verified_by IS NOT NULL) AND (verified_at IS NOT NULL))))
+
+Triggers:
+- trg_payments_protect -> protect_subscription_payment()
+- trg_payments_updated_at -> set_updated_at()'''
+}
+
+Table plan_features {
+  id uuid [pk, default: `gen_random_uuid()`]
+  plan_id uuid [not null]
+  feature_key varchar(100) [not null]
+  is_enabled boolean [not null, default: true]
+  limit_value integer
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (plan_id, feature_key) [unique, name: 'uq_plan_features']
+  }
+
+  Note: '''Feature flags/limits per plan (e.g. transport, library, online_payments). Enforced by the application.
+
+CHECK constraints:
+- ck_plan_features_limit: CHECK (((limit_value IS NULL) OR (limit_value >= 0)))
+
+Triggers:
+- trg_plan_features_updated_at -> set_updated_at()'''
+}
+
+Table plans {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name varchar(100) [not null]
+  slug varchar(100) [not null, unique]
+  description text
+  pricing_model varchar(10) [not null, default: 'per_user', note: 'flat = monthly_price / yearly_price; per_user = price_per_student and price_per_teacher per month.']
+  monthly_price numeric(12,2) [not null, default: 0]
+  yearly_price numeric(12,2) [not null, default: 0]
+  price_per_student numeric(10,2) [note: 'per_user plans: monthly price per billable student (active, not deleted).']
+  price_per_teacher numeric(10,2) [note: 'per_user plans: monthly price per billable teacher (employee with a teacher profile, active or on leave).']
+  minimum_monthly_fee numeric(12,2) [not null, default: 0, note: 'per_user plans: monthly floor, so very small schools still cover their fixed cost (0 = none).']
+  count_method varchar(12) [not null, default: 'peak', note: 'How students/teachers are counted for a month: peak = highest daily count in the period (default; cannot be reduced by deactivating users before billing), period_end = count on the last day.']
+  currency char(3) [not null, default: 'PKR']
+  max_students integer
+  max_teachers integer
+  max_branches integer
+  storage_limit_mb bigint
+  trial_days integer [not null, default: 0]
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  Note: '''Commercial plans offered to schools. Two pricing models: flat (fixed monthly/yearly price) or per_user (per active student + per active teacher per month, e.g. PKR 50 + PKR 100). NULL limit = unlimited.
+
+CHECK constraints:
+- ck_plans_count_method: CHECK (count_method IN ('peak', 'period_end'))
+- ck_plans_currency: CHECK ((currency ~ '^[A-Z]{3}$'))
+- ck_plans_limits: CHECK ((((max_students IS NULL) OR (max_students >= 0)) AND ((max_teachers IS NULL) OR (max_teachers >= 0)) AND ((max_branches IS NULL) OR (max_branches >= 0)) AND ((storage_limit_mb IS NULL) OR (storage_limit_mb >= 0))))
+- ck_plans_prices: CHECK (((monthly_price >= (0)) AND (yearly_price >= (0)) AND (minimum_monthly_fee >= (0)) AND ((price_per_student IS NULL) OR (price_per_student >= (0))) AND ((price_per_teacher IS NULL) OR (price_per_teacher >= (0)))))
+- ck_plans_pricing_fields: CHECK (((((pricing_model) = 'flat') AND (price_per_student IS NULL) AND (price_per_teacher IS NULL)) OR (((pricing_model) = 'per_user') AND (price_per_student IS NOT NULL) AND (price_per_teacher IS NOT NULL))))
+- ck_plans_pricing_model: CHECK (pricing_model IN ('flat', 'per_user'))
+- ck_plans_trial: CHECK ((trial_days >= 0))
+
+Triggers:
+- trg_plans_updated_at -> set_updated_at()'''
+}
+
+Table school_domains {
+  id uuid [pk, default: `gen_random_uuid()`]
+  tenant_id uuid [not null]
+  domain varchar(253) [not null, unique]
+  domain_type varchar(20) [not null]
+  is_primary boolean [not null, default: false, note: 'Exactly one primary per tenant (partial unique index); a primary domain must be active.']
+  verification_status varchar(20) [not null, default: 'pending']
+  verification_token varchar(128)
+  ssl_status varchar(20) [not null, default: 'pending']
+  verified_at timestamptz
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    tenant_id [unique, name: 'uq_school_domains_one_primary', note: 'partial index WHERE is_primary']
+  }
+
+  Note: '''Hostnames that resolve to a tenant (subdomain or verified custom domain). Used by the request router.
+
+CHECK constraints:
+- ck_school_domains_lower: CHECK (((domain) = lower((domain))))
+- ck_school_domains_primary_active: CHECK (((NOT is_primary) OR is_active))
+- ck_school_domains_ssl: CHECK (ssl_status IN ('pending', 'issued', 'active', 'expired', 'failed'))
+- ck_school_domains_type: CHECK (domain_type IN ('subdomain', 'custom'))
+- ck_school_domains_verification: CHECK (verification_status IN ('pending', 'verified', 'failed'))
+
+Triggers:
+- trg_school_domains_updated_at -> set_updated_at()'''
+}
+
+Table school_schemas {
+  id uuid [pk, default: `gen_random_uuid()`]
+  tenant_id uuid [not null, unique]
+  shared_database_id uuid [not null]
+  schema_name varchar(63) [not null, unique, note: 'e.g. school_bf001 (from schools.tenant_code). Set as search_path for every request of this school.']
+  db_role varchar(63) [not null, unique, note: 'Login role the app uses for this school, e.g. sms_bf001 (tables are owned by sms_bf001_owner). No privileges on other schools\' schemas.']
+  credentials_secret_ref varchar(255) [not null, note: 'Path/ARN of the role\'s password in the secrets manager (was "secret_key"). Never a password.']
+  schema_version varchar(30) [note: 'Latest tenant_schema migration applied; must match the school schema\'s migrations table.']
+  status varchar(20) [not null, default: 'pending']
+  provisioned_at timestamptz
+  last_migrated_at timestamptz
+  last_backup_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (shared_database_id, status) [name: 'ix_school_schemas_database']
+    status [name: 'ix_school_schemas_status']
+  }
+
+  Note: '''Where each school's data lives: one PostgreSQL schema (created from tenant_schema.sql) inside a shared database, plus the login role that may use only that schema. One row per school.
+
+CHECK constraints:
+- ck_school_schemas_role: CHECK (((db_role) ~ '^sms_[a-z0-9_]{2,50}$'))
+- ck_school_schemas_schema: CHECK (((schema_name) ~ '^school_[a-z0-9_]{2,50}$'))
+- ck_school_schemas_status: CHECK (status IN ('pending', 'provisioning', 'ready', 'migrating', 'moving', 'failed', 'suspended', 'archived', 'dropped'))
+
+Triggers:
+- trg_school_schemas_updated_at -> set_updated_at()'''
+}
+
+Table school_usage {
+  id uuid [pk, default: `gen_random_uuid()`]
+  tenant_id uuid [not null]
+  metric_key varchar(50) [not null]
+  metric_value bigint [not null]
+  recorded_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (tenant_id, metric_key, recorded_at) [unique, name: 'uq_school_usage']
+    (tenant_id, metric_key, recorded_at) [name: 'ix_school_usage_metric']
+  }
+
+  Note: '''Time series of tenant consumption snapshots: billable_students and billable_teachers (daily, used for per-user billing), storage_bytes, api_calls ...
+
+CHECK constraints:
+- ck_school_usage_value: CHECK ((metric_value >= 0))'''
+}
+
+Table school_accounts {
+  id uuid [pk, default: `gen_random_uuid()`]
+  tenant_id uuid [not null, unique]
+  name varchar(150) [not null]
+  email varchar(255) [not null, unique]
+  phone varchar(20)
+  password_hash varchar(255) [not null, note: 'bcrypt hash (cost 12) made by the API. Never plaintext.']
+  failed_login_count smallint [not null, default: 0]
+  locked_until timestamptz
+  last_login_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''NEW. Login of the person who registered the school (school administrator). Lives in master because the school must be able to sign in and see its status before it is approved and before its schema exists. One per school for now.
+
+CHECK constraints:
+- ck_school_accounts_email_lower: CHECK (email = lower(email))
+- ck_school_accounts_failed_login: CHECK (failed_login_count >= 0)
+
+Triggers:
+- trg_school_accounts_updated_at -> set_updated_at()'''
+}
+
+Table schools {
+  id uuid [pk, default: `gen_random_uuid()`]
+  school_name varchar(200) [not null]
+  slug varchar(63) [not null, unique, note: 'The school\'s web address: brightfuture -> brightfuture.modernsms.org. 3-30 lowercase letters only (no digits or symbols); chosen at registration. Reserved names (www, admin, api ...) are refused by the API.']
+  tenant_code varchar(30) [not null, unique, default: `'SCH' || lpad(nextval('school_code_seq')::text, 5, '0')`, note: 'School ID shown to people (SCH00001, SCH00002, ...). Assigned by the database from school_code_seq.']
+  contact_email varchar(255) [note: 'NEW. Registration contact used during onboarding (first School Owner invitation). Lowercase.']
+  contact_phone varchar(20)
+  address text
+  city varchar(100)
+  estimated_students integer [note: 'Number of students given at registration (an estimate, not billing data).']
+  status varchar(20) [not null, default: 'pending', note: 'pending = registered, waiting for Super Admin; active = approved, dashboard open; inactive = turned off by Super Admin; rejected = registration refused. provisioning/suspended/archived are kept for the later provisioning and billing steps.']
+  status_reason text [note: 'Reason given by the Super Admin for reject/deactivate; shown to the school.']
+  status_changed_at timestamptz
+  status_changed_by uuid [note: 'Super Admin who last changed status.']
+  approved_at timestamptz
+  approved_by uuid [note: 'Super Admin who approved the registration.']
+  onboarding_status varchar(20) [not null, default: 'pending']
+  timezone varchar(50) [not null, default: 'Asia/Karachi']
+  currency char(3) [not null, default: 'PKR']
+  default_language varchar(10) [not null, default: 'en']
+  suspended_at timestamptz
+  suspension_reason text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz
+
+  indexes {
+    status [name: 'ix_schools_status', note: 'partial index WHERE (deleted_at IS NULL)']
+  }
+
+  Note: '''Registry of every school (tenant). Operational school data lives in the tenant's own database.
+
+CHECK constraints:
+- ck_schools_currency: CHECK ((currency ~ '^[A-Z]{3}$'))
+- ck_schools_onboarding: CHECK (onboarding_status IN ('pending', 'incomplete', 'completed'))
+- ck_schools_slug: CHECK (((slug) ~ '^[a-z]{3,30}$'))
+- ck_schools_status: CHECK (status IN ('pending', 'provisioning', 'active', 'inactive', 'rejected', 'suspended', 'archived'))
+- ck_schools_approved: CHECK (status IN ('pending', 'rejected') OR (approved_at IS NOT NULL AND approved_by IS NOT NULL))
+- ck_schools_estimated_students: CHECK (estimated_students IS NULL OR estimated_students >= 0)
+- ck_schools_contact_email_lower: CHECK (contact_email IS NULL OR contact_email = lower(contact_email))
+
+Triggers:
+- trg_schools_updated_at -> set_updated_at()'''
+}
+
+Table settings {
+  id uuid [pk, default: `gen_random_uuid()`]
+  setting_key varchar(100) [not null, unique]
+  setting_value text
+  value_type varchar(10) [not null, default: 'string']
+  description text
+  updated_by uuid
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: '''Global key/value configuration. Secrets are NOT stored here (use integrations + secrets manager).
+
+CHECK constraints:
+- ck_settings_type: CHECK (value_type IN ('string', 'integer', 'decimal', 'boolean', 'json'))
+
+Triggers:
+- trg_settings_updated_at -> set_updated_at()'''
+}
+
+Table setup_jobs {
+  id uuid [pk, default: `gen_random_uuid()`]
+  tenant_id uuid [not null]
+  operation varchar(40) [not null]
+  target_schema_version varchar(30)
+  payload jsonb [not null, default: '{}']
+  status varchar(20) [not null, default: 'queued']
+  requested_by uuid
+  started_at timestamptz
+  completed_at timestamptz
+  error_message text
+  retry_count integer [not null, default: 0]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    status [name: 'ix_setup_jobs_open', note: 'partial index WHERE status IN (\'queued\', \'running\')']
+    (tenant_id, created_at) [name: 'ix_setup_jobs_tenant']
+  }
+
+  Note: '''Queue/history of infrastructure operations on a school: create schema, migrate, seed, backup, move to another database, suspend, etc.
+
+CHECK constraints:
+- ck_setup_jobs_dates: CHECK (((completed_at IS NULL) OR (started_at IS NULL) OR (completed_at >= started_at)))
+- ck_setup_jobs_operation: CHECK (operation IN ('create_schema', 'run_migrations', 'seed_defaults', 'configure_domain', 'issue_ssl', 'backup', 'restore', 'move_schema', 'suspend', 'resume', 'archive', 'drop_schema'))
+- ck_setup_jobs_retry: CHECK ((retry_count >= 0))
+- ck_setup_jobs_status: CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled'))
+
+Triggers:
+- trg_setup_jobs_updated_at -> set_updated_at()'''
+}
+
+Table shared_databases {
+  id uuid [pk, default: `gen_random_uuid()`]
+  database_name varchar(63) [not null]
+  database_host varchar(253) [not null]
+  database_port integer [not null, default: 5432]
+  max_schools integer [not null, default: 400, note: 'Capacity in school schemas (default 400). Each schema adds ~145 tables and ~165 indexes to the catalogue.']
+  admin_secret_ref varchar(255) [not null, note: 'Secrets-manager reference for the provisioning login of this database (creates schemas and school roles). Never a password.']
+  status varchar(20) [not null, default: 'active', note: 'active = accepts new schools; full = no new schools; draining = schools being moved out; retired = empty.']
+  notes text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (database_host, database_port, database_name) [unique, name: 'uq_shared_databases_location']
+  }
+
+  Note: '''NEW. PostgreSQL databases that hold school schemas (schema-per-school model). A new school is placed in an active database with free capacity (see database_capacity). A dedicated database for one large school is a row with max_schools = 1.
+
+CHECK constraints:
+- ck_shared_databases_capacity: CHECK ((max_schools >= 1))
+- ck_shared_databases_name: CHECK (((database_name) ~ '^[a-z_][a-z0-9_]*$'))
+- ck_shared_databases_port: CHECK (((database_port >= 1) AND (database_port <= 65535)))
+- ck_shared_databases_status: CHECK (status IN ('active', 'full', 'draining', 'retired'))
+
+Triggers:
+- trg_shared_databases_updated_at -> set_updated_at()'''
+}
+
+Table subscriptions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  tenant_id uuid [not null]
+  plan_id uuid [not null]
+  billing_cycle varchar(10) [not null]
+  start_date date [not null]
+  end_date date
+  trial_ends_at timestamptz
+  grace_period_ends_at timestamptz
+  status varchar(20) [not null, default: 'pending', note: 'pending = requested, awaiting payment/activation (not live). Paid statuses (active, past_due, grace_period) require activated_by/activated_at.']
+  pricing_model varchar(10) [not null, note: 'NEW. Agreed pricing, snapshotted from the plan on INSERT when not given; per-school negotiated rates are set here.']
+  monthly_price numeric(12,2) [not null]
+  yearly_price numeric(12,2) [not null]
+  price_per_student numeric(10,2) [note: 'NEW. Agreed monthly price per billable student (per_user plans).']
+  price_per_teacher numeric(10,2) [note: 'NEW. Agreed monthly price per billable teacher (per_user plans).']
+  minimum_monthly_fee numeric(12,2) [not null]
+  count_method varchar(12) [not null]
+  auto_renew boolean [not null, default: false, note: 'Default FALSE: no automatic charging while billing is manual; renewals are new manual activations.']
+  request_ticket_id uuid [note: 'NEW. Support ticket through which the school requested this subscription (optional; requests may also arrive by phone/e-mail).']
+  activated_by uuid [note: 'NEW. Platform user who manually activated the subscription after confirming payment.']
+  activated_at timestamptz
+  activation_notes text
+  cancelled_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (id, tenant_id) [unique, name: 'uq_subscriptions_id_tenant']
+    created_at [name: 'ix_subscriptions_pending', note: 'partial index WHERE ((status) = \'pending\')']
+    plan_id [name: 'ix_subscriptions_plan']
+    end_date [name: 'ix_subscriptions_renewal', note: 'partial index WHERE (auto_renew AND status IN (\'active\', \'trialing\'))']
+    tenant_id [unique, name: 'uq_subscriptions_one_live', note: 'partial index WHERE status IN (\'trialing\', \'active\', \'past_due\', \'grace_period\')']
+  }
+
+  Note: '''Subscription history per tenant (1:N over time). The live one is found via uq_subscriptions_one_live / current_subscriptions. Current process is MANUAL: school contacts the team -> row created as pending -> payment received offline and recorded -> platform user activates.
+
+CHECK constraints:
+- ck_subscriptions_activation: CHECK (((status NOT IN ('active', 'past_due', 'grace_period')) OR ((activated_by IS NOT NULL) AND (activated_at IS NOT NULL))))
+- ck_subscriptions_cycle: CHECK (billing_cycle IN ('monthly', 'yearly'))
+- ck_subscriptions_cycle_model: CHECK ((((pricing_model) = 'flat') OR ((billing_cycle) = 'monthly')))
+- ck_subscriptions_dates: CHECK (((end_date IS NULL) OR (end_date >= start_date)))
+- ck_subscriptions_pricing: CHECK ((pricing_model IN ('flat', 'per_user') AND count_method IN ('peak', 'period_end') AND (monthly_price >= (0)) AND (yearly_price >= (0)) AND (minimum_monthly_fee >= (0)) AND ((((pricing_model) = 'flat') AND (price_per_student IS NULL) AND (price_per_teacher IS NULL)) OR (((pricing_model) = 'per_user') AND (price_per_student >= (0)) AND (price_per_teacher >= (0))))))
+- ck_subscriptions_status: CHECK (status IN ('pending', 'trialing', 'active', 'past_due', 'grace_period', 'suspended', 'cancelled', 'expired'))
+
+Triggers:
+- trg_subscriptions_fill_pricing -> fill_subscription_pricing()
+- trg_subscriptions_updated_at -> set_updated_at()'''
+}
+
+Table ticket_messages {
+  id uuid [pk, default: `gen_random_uuid()`]
+  ticket_id uuid [not null]
+  sender_type varchar(20) [not null]
+  sender_id uuid
+  sender_tenant_user_id uuid
+  message text [not null]
+  attachment_path text
+  is_internal_note boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (ticket_id, created_at) [name: 'ix_ticket_messages_ticket']
+  }
+
+  Note: '''Conversation on a ticket. Sender is a platform user (FK) or a tenant user (logical id only).
+
+CHECK constraints:
+- ck_ticket_messages_internal: CHECK (((NOT is_internal_note) OR ((sender_type) = 'platform_user')))
+- ck_ticket_messages_sender: CHECK (((((sender_type) = 'tenant_user') AND (sender_id IS NULL)) OR (((sender_type) = 'platform_user') AND (sender_tenant_user_id IS NULL)) OR (((sender_type) = 'system') AND (sender_id IS NULL) AND (sender_tenant_user_id IS NULL))))
+- ck_ticket_messages_sender_type: CHECK (sender_type IN ('platform_user', 'tenant_user', 'system'))'''
+}
+
+Table tickets {
+  id uuid [pk, default: `gen_random_uuid()`]
+  ticket_number varchar(30) [not null, unique]
+  tenant_id uuid [not null]
+  opened_by_tenant_user_id uuid [note: 'Logical reference to users.id in the school\'s schema (no cross-database FK). Name/e-mail snapshotted alongside.']
+  opened_by_name varchar(150)
+  opened_by_email varchar(255)
+  subject varchar(255) [not null]
+  description text [not null]
+  category varchar(30)
+  priority varchar(10) [not null, default: 'medium']
+  status varchar(20) [not null, default: 'open']
+  assigned_to uuid
+  resolved_at timestamptz
+  closed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (assigned_to, status) [name: 'ix_tickets_assignee', note: 'partial index WHERE (status NOT IN (\'resolved\', \'closed\'))']
+    (tenant_id, status) [name: 'ix_tickets_tenant']
+  }
+
+  Note: '''Support requests raised by schools, including subscription requests (category = subscription) while billing is manual.
+
+CHECK constraints:
+- ck_tickets_priority: CHECK (priority IN ('low', 'medium', 'high', 'urgent'))
+- ck_tickets_status: CHECK (status IN ('open', 'in_progress', 'waiting_on_customer', 'resolved', 'closed'))
+
+Triggers:
+- trg_tickets_updated_at -> set_updated_at()'''
+}
+
+Table webhooks {
+  id uuid [pk, default: `gen_random_uuid()`]
+  provider varchar(50) [not null]
+  event_id varchar(150) [not null]
+  event_type varchar(100)
+  payload jsonb [not null]
+  signature_valid boolean
+  status varchar(20) [not null, default: 'received']
+  error_message text
+  received_at timestamptz [not null, default: `now()`]
+  processed_at timestamptz
+
+  indexes {
+    (provider, event_id) [unique, name: 'uq_webhooks']
+    (status, received_at) [name: 'ix_webhooks_pending', note: 'partial index WHERE status IN (\'received\', \'failed\')']
+  }
+
+  Note: '''Inbound webhooks (payment gateways etc.). UNIQUE(provider,event_id) gives idempotent processing.
+
+CHECK constraints:
+- ck_webhooks_status: CHECK (status IN ('received', 'processing', 'processed', 'failed', 'ignored'))'''
+}
+
+// ----------------------------------------------------------------- relationships (real FOREIGN KEY constraints)
+Ref fk_admin_logins_user: admin_logins.user_id > admins.id [delete: set null, update: no action]
+Ref fk_admin_otp_codes_user: admin_otp_codes.user_id > admins.id [delete: cascade, update: no action]
+Ref fk_admin_role_permissions_permission: admin_role_permissions.permission_id > admin_permissions.id [delete: cascade, update: no action]
+Ref fk_admin_role_permissions_role: admin_role_permissions.role_id > admin_roles.id [delete: cascade, update: no action]
+Ref fk_admin_sessions_user: admin_sessions.user_id > admins.id [delete: cascade, update: no action]
+Ref fk_admin_user_roles_assigned_by: admin_user_roles.assigned_by > admins.id [delete: set null, update: no action]
+Ref fk_admin_user_roles_role: admin_user_roles.role_id > admin_roles.id [delete: restrict, update: no action]
+Ref fk_admin_user_roles_user: admin_user_roles.user_id > admins.id [delete: cascade, update: no action]
+Ref fk_announcements_created_by: announcements.created_by > admins.id [delete: set null, update: no action]
+Ref fk_audit_logs_actor: audit_logs.actor_id > admins.id [delete: restrict, update: no action]
+Ref fk_audit_logs_tenant: audit_logs.tenant_id > schools.id [delete: restrict, update: no action]
+Ref fk_school_accounts_tenant: school_accounts.tenant_id - schools.id [delete: cascade, update: no action]
+Ref fk_schools_approved_by: schools.approved_by > admins.id [delete: restrict, update: no action]
+Ref fk_schools_status_changed_by: schools.status_changed_by > admins.id [delete: restrict, update: no action]
+Ref fk_backups_tenant: backups.tenant_id > schools.id [delete: restrict, update: no action]
+Ref fk_backups_triggered_by: backups.triggered_by > admins.id [delete: set null, update: no action]
+Ref fk_invoice_lines_invoice: invoice_lines.invoice_id > invoices.id [delete: cascade, update: no action]
+Ref fk_invoices_subscription: invoices.(subscription_id, tenant_id) > subscriptions.(id, tenant_id) [delete: restrict, update: no action]
+Ref fk_invoices_tenant: invoices.tenant_id > schools.id [delete: restrict, update: no action]
+Ref fk_notifications_recipient: notifications.recipient_id > admins.id [delete: cascade, update: no action]
+Ref fk_payments_invoice: payments.invoice_id > invoices.id [delete: restrict, update: no action]
+Ref fk_payments_recorded_by: payments.recorded_by > admins.id [delete: restrict, update: no action]
+Ref fk_payments_verified_by: payments.verified_by > admins.id [delete: restrict, update: no action]
+Ref fk_plan_features_plan: plan_features.plan_id > plans.id [delete: cascade, update: no action]
+Ref fk_school_domains_tenant: school_domains.tenant_id > schools.id [delete: cascade, update: no action]
+Ref fk_school_schemas_database: school_schemas.shared_database_id > shared_databases.id [delete: restrict, update: no action]
+Ref fk_school_schemas_tenant: school_schemas.tenant_id - schools.id [delete: restrict, update: no action]
+Ref fk_school_usage_tenant: school_usage.tenant_id > schools.id [delete: cascade, update: no action]
+Ref fk_settings_updated_by: settings.updated_by > admins.id [delete: set null, update: no action]
+Ref fk_setup_jobs_requested_by: setup_jobs.requested_by > admins.id [delete: set null, update: no action]
+Ref fk_setup_jobs_tenant: setup_jobs.tenant_id > schools.id [delete: cascade, update: no action]
+Ref fk_subscriptions_activated_by: subscriptions.activated_by > admins.id [delete: restrict, update: no action]
+Ref fk_subscriptions_plan: subscriptions.plan_id > plans.id [delete: restrict, update: no action]
+Ref fk_subscriptions_request_ticket: subscriptions.request_ticket_id > tickets.id [delete: set null, update: no action]
+Ref fk_subscriptions_tenant: subscriptions.tenant_id > schools.id [delete: restrict, update: no action]
+Ref fk_ticket_messages_sender: ticket_messages.sender_id > admins.id [delete: set null, update: no action]
+Ref fk_ticket_messages_ticket: ticket_messages.ticket_id > tickets.id [delete: cascade, update: no action]
+Ref fk_tickets_assigned_to: tickets.assigned_to > admins.id [delete: set null, update: no action]
+Ref fk_tickets_tenant: tickets.tenant_id > schools.id [delete: restrict, update: no action]
+
+TableGroup platform_identity_access {
+  admins
+  admin_roles
+  admin_permissions
+  admin_role_permissions
+  admin_user_roles
+  admin_sessions
+  admin_otp_codes
+  admin_logins
+}
+
+TableGroup tenant_registry {
+  schools
+  school_domains
+  shared_databases
+  school_schemas
+  setup_jobs
+  school_usage
+  backups
+}
+
+TableGroup subscriptions_billing {
+  plans
+  plan_features
+  subscriptions
+  invoices
+  invoice_lines
+  payments
+}
+
+TableGroup platform_operations {
+  settings
+  notifications
+  announcements
+  tickets
+  ticket_messages
+  audit_logs
+  webhooks
+  integrations
+}
